@@ -66,27 +66,54 @@ export const getProducts = cache(async function getProducts(options: {
   search?: string,
   categoryId?: string,
   categoryName?: string,
+  supplierId?: string,
+  location?: string,
   minPrice?: number,
   maxPrice?: number,
   minStock?: number,
   maxStock?: number,
   isCritical?: boolean,
   outOfStock?: boolean,
+  inStock?: boolean,
   currency?: "TL" | "USD",
+  sort?: string,
   page?: number,
   pageSize?: number
 } = {}) {
-  const { id, categoryId, categoryName, page, pageSize, search, minPrice, maxPrice, minStock, maxStock, isCritical, outOfStock, currency } = options;
+  const {
+    id,
+    categoryId,
+    categoryName,
+    supplierId,
+    location,
+    page,
+    pageSize,
+    search,
+    minPrice,
+    maxPrice,
+    minStock,
+    maxStock,
+    isCritical,
+    outOfStock,
+    inStock,
+    currency,
+    sort
+  } = options;
 
   try {
     const shopId = await getShopId();
     if (!shopId) return { products: [], totalCount: 0 };
     const where: any = { shopId, isDeleted: false };
+    const andConditions: any[] = [];
 
     if (id) {
       where.id = id;
     } else {
-      if (categoryId) where.categoryId = categoryId;
+      if (categoryId && categoryId !== "ALL") where.categoryId = categoryId;
+      if (supplierId && supplierId !== "ALL") where.supplierId = supplierId;
+      if (location && location.trim()) {
+        where.location = { contains: location.trim(), mode: "insensitive" };
+      }
       if (categoryName) {
         where.category = {
           name: { contains: categoryName, mode: 'insensitive' }
@@ -94,7 +121,10 @@ export const getProducts = cache(async function getProducts(options: {
       }
 
       if (search && search.trim()) {
-        where.OR = await buildProductSearchOrConditions(shopId, search, { minLength: 1 });
+        const searchOr = await buildProductSearchOrConditions(shopId, search, { minLength: 1 });
+        if (searchOr.length > 0) {
+          andConditions.push({ OR: searchOr });
+        }
       }
     }
 
@@ -127,16 +157,7 @@ export const getProducts = cache(async function getProducts(options: {
         ];
       }
 
-      if (where.OR) {
-        where.AND = [
-          ...(where.AND || []),
-          { OR: where.OR },
-          { OR: priceConditions }
-        ];
-        delete where.OR;
-      } else {
-        where.OR = priceConditions;
-      }
+      andConditions.push({ OR: priceConditions });
     }
 
     // Stock filters
@@ -145,6 +166,11 @@ export const getProducts = cache(async function getProducts(options: {
 
     if (outOfStock) {
       where.stock = { lte: 0 };
+    } else if (inStock) {
+      const stockFilter: any = { gt: 0 };
+      if (validMinStock !== undefined && validMinStock > 0) stockFilter.gte = validMinStock;
+      if (validMaxStock !== undefined) stockFilter.lte = validMaxStock;
+      where.stock = stockFilter;
     } else if (validMinStock !== undefined || validMaxStock !== undefined) {
       where.stock = {};
       if (validMinStock !== undefined) where.stock.gte = validMinStock;
@@ -153,21 +179,42 @@ export const getProducts = cache(async function getProducts(options: {
 
     // Critical stock filter
     if (isCritical && !outOfStock) {
-      const criticalCondition = {
+      andConditions.push({
         OR: [
           { stock: { lte: prisma.product.fields.criticalStock } },
           { stock: 0 }
         ]
-      };
-      if (where.OR) {
-        where.AND = [
-          { OR: where.OR },
-          criticalCondition
-        ];
-        delete where.OR;
-      } else {
-        where.OR = criticalCondition.OR;
-      }
+      });
+    }
+
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
+    }
+
+    // Server-side sorting
+    let orderBy: any = { updatedAt: "desc" };
+    switch (sort) {
+      case "name_asc":
+        orderBy = { name: "asc" };
+        break;
+      case "name_desc":
+        orderBy = { name: "desc" };
+        break;
+      case "stock_asc":
+        orderBy = { stock: "asc" };
+        break;
+      case "stock_desc":
+        orderBy = { stock: "desc" };
+        break;
+      case "price_asc":
+        orderBy = { sellPrice: "asc" };
+        break;
+      case "price_desc":
+        orderBy = { sellPrice: "desc" };
+        break;
+      default:
+        orderBy = { updatedAt: "desc" };
+        break;
     }
 
     // Fetch products and total count in parallel
@@ -176,12 +223,13 @@ export const getProducts = cache(async function getProducts(options: {
         where,
         include: {
           category: true,
+          supplier: true,
           shortageItems: {
             where: { isResolved: false },
             include: { assignedTo: true }
           }
         },
-        orderBy: { updatedAt: "desc" },
+        orderBy,
         ...(pageSize ? { take: pageSize } : {}),
         ...(page && pageSize ? { skip: (page - 1) * pageSize } : {}),
       }),
@@ -197,6 +245,67 @@ export const getProducts = cache(async function getProducts(options: {
     return { products: [], totalCount: 0 };
   }
 });
+
+export async function exportProducts(options: {
+  ids?: string[],
+  search?: string,
+  categoryId?: string,
+  supplierId?: string,
+  location?: string,
+  minPrice?: number,
+  maxPrice?: number,
+  minStock?: number,
+  maxStock?: number,
+  isCritical?: boolean,
+  outOfStock?: boolean,
+  inStock?: boolean,
+  currency?: "TL" | "USD",
+  sort?: string,
+} = {}) {
+  try {
+    const shopId = await getShopId();
+    if (!shopId) return { success: false, products: [], error: "Oturum bulunamadı." };
+
+    if (options.ids && options.ids.length > 0) {
+      const products = await prisma.product.findMany({
+        where: {
+          shopId,
+          isDeleted: false,
+          id: { in: options.ids }
+        },
+        include: {
+          category: true,
+          supplier: true
+        },
+        orderBy: { name: "asc" }
+      });
+      return { success: true, products: serializePrisma(products) };
+    }
+
+    const res = await getProducts({
+      search: options.search,
+      categoryId: options.categoryId,
+      supplierId: options.supplierId,
+      location: options.location,
+      minPrice: options.minPrice,
+      maxPrice: options.maxPrice,
+      minStock: options.minStock,
+      maxStock: options.maxStock,
+      isCritical: options.isCritical,
+      outOfStock: options.outOfStock,
+      inStock: options.inStock,
+      currency: options.currency,
+      sort: options.sort,
+      page: undefined,
+      pageSize: undefined,
+    });
+
+    return { success: true, products: res.products || [] };
+  } catch (error) {
+    console.error("Error exporting products:", error);
+    return { success: false, products: [], error: "Ürünler dışa aktarılırken hata oluştu." };
+  }
+}
 
 export const searchProducts = cache(async function searchProducts(query: string) {
   try {
@@ -970,6 +1079,204 @@ export async function deleteProduct(id: string, force: boolean = false) {
   } catch (error) {
     console.error("deleteProduct error:", error);
     return { success: false, error: "Ürün silinirken beklenmedik bir hata oluştu." };
+  }
+}
+
+export async function getProductUsageSummary(productId: string) {
+  try {
+    const shopId = await getShopId();
+    if (!shopId) return { success: false, error: "Oturum bulunamadı." };
+
+    const product = await prisma.product.findFirst({
+      where: { id: productId, shopId, isDeleted: false },
+      include: {
+        category: { select: { id: true, name: true } },
+        supplier: { select: { id: true, name: true } },
+        _count: {
+          select: {
+            saleItems: true,
+            usedInServices: true,
+            purchaseItems: true,
+            returns: true,
+            movements: true,
+            shortageItems: true,
+          }
+        }
+      }
+    });
+
+    if (!product) return { success: false, error: "Ürün bulunamadı." };
+
+    const counts = product._count;
+    const hasUsage =
+      counts.saleItems > 0 ||
+      counts.usedInServices > 0 ||
+      counts.purchaseItems > 0 ||
+      counts.returns > 0;
+
+    return {
+      success: true,
+      summary: {
+        id: product.id,
+        name: product.name,
+        stock: product.stock,
+        sku: product.sku,
+        barcode: product.barcode,
+        categoryName: product.category?.name || "-",
+        supplierId: product.supplierId,
+        supplierName: product.supplier?.name || null,
+        counts,
+        hasUsage
+      }
+    };
+  } catch (error) {
+    console.error("getProductUsageSummary error:", error);
+    return { success: false, error: "Ürün kullanım bilgisi alınamadı." };
+  }
+}
+
+export async function mergeAndDeleteProduct(
+  sourceId: string,
+  targetId: string,
+  options: { transferStock?: boolean; transferSupplier?: boolean } = {}
+) {
+  const { transferStock = true, transferSupplier = true } = options;
+
+  try {
+    const shopId = await getShopId();
+    if (!shopId) return { success: false, error: "Oturum bulunamadı." };
+    if (!sourceId || !targetId || sourceId === targetId) {
+      return { success: false, error: "Kaynak ve hedef ürün farklı olmalıdır." };
+    }
+
+    const [source, target] = await Promise.all([
+      prisma.product.findFirst({
+        where: { id: sourceId, shopId, isDeleted: false },
+        include: { supplier: true }
+      }),
+      prisma.product.findFirst({
+        where: { id: targetId, shopId, isDeleted: false },
+        include: { supplier: true }
+      })
+    ]);
+
+    if (!source) return { success: false, error: "Silinecek kaynak ürün bulunamadı." };
+    if (!target) return { success: false, error: "Hedef ürün bulunamadı." };
+
+    await prisma.$transaction(async (tx) => {
+      // 1. Satış kalemleri, servis kullanımları, alım emirleri ve iadeleri hedef ürüne aktar
+      await tx.saleItem.updateMany({
+        where: { productId: sourceId, shopId },
+        data: { productId: targetId }
+      });
+
+      await tx.serviceUsedPart.updateMany({
+        where: { productId: sourceId, shopId },
+        data: { productId: targetId }
+      });
+
+      await tx.purchaseOrderItem.updateMany({
+        where: { productId: sourceId, shopId },
+        data: { productId: targetId }
+      });
+
+      await tx.returnTicket.updateMany({
+        where: { productId: sourceId, shopId },
+        data: { productId: targetId }
+      });
+
+      // 2. Stok hareketleri, loglar ve eksik listesi kayıtlarını taşı
+      await tx.inventoryMovement.updateMany({
+        where: { productId: sourceId, shopId },
+        data: { productId: targetId }
+      });
+
+      await tx.inventoryLog.updateMany({
+        where: { productId: sourceId, shopId },
+        data: { productId: targetId }
+      });
+
+      await tx.shortageItem.updateMany({
+        where: { productId: sourceId, shopId },
+        data: { productId: targetId }
+      });
+
+      // 3. Kaynağa ait tekil AI uyarı ve cihaz bilgilerini temizle
+      await tx.stockAIAlert.deleteMany({ where: { productId: sourceId, shopId } });
+      await tx.deviceHubInfo.deleteMany({ where: { productId: sourceId } });
+
+      // 4. Stok ve tedarikçi aktarımı + opsiyonel eksik SKU/Barkod tamamlama
+      const targetUpdates: any = {};
+      if (transferStock && source.stock > 0) {
+        targetUpdates.stock = { increment: source.stock };
+      }
+      if (transferSupplier && !target.supplierId && source.supplierId) {
+        targetUpdates.supplierId = source.supplierId;
+      }
+
+      // Unique kısıtı çakışmasını önlemek için önce kaynak SKU/barkodunu temizle
+      if ((source.sku && !target.sku) || (source.barcode && !target.barcode)) {
+        await tx.product.update({
+          where: { id: sourceId, shopId },
+          data: {
+            sku: null,
+            barcode: null
+          }
+        });
+        if (!target.sku && source.sku) targetUpdates.sku = source.sku;
+        if (!target.barcode && source.barcode) targetUpdates.barcode = source.barcode;
+      }
+
+      if (Object.keys(targetUpdates).length > 0) {
+        await tx.product.update({
+          where: { id: targetId, shopId },
+          data: targetUpdates
+        });
+      }
+
+      if (transferStock && source.stock > 0) {
+        await tx.inventoryMovement.create({
+          data: {
+            productId: targetId,
+            quantity: source.stock,
+            type: "IN",
+            notes: `ÜRÜN BİRLEŞTİRME: "${source.name}" stoğu aktarıldı`,
+            shopId
+          }
+        });
+      }
+
+      // 5. Tüm bağımlılıkları taşınmış kaynak ürünü temiz şekilde sil
+      await tx.product.delete({
+        where: { id: sourceId, shopId }
+      });
+    });
+
+    await recordAuditLog({
+      action: "UPDATE",
+      entityType: "PRODUCT",
+      entityId: targetId,
+      entityName: target.name,
+      message: `"${source.name}" ürünü tüm geçmişiyle "${target.name}" ürününe aktarılarak birleştirildi.`,
+      details: {
+        mergedFromId: sourceId,
+        mergedFromName: source.name,
+        transferredStock: transferStock ? source.stock : 0,
+        transferredSupplier: transferSupplier && !target.supplierId ? source.supplierId : null
+      }
+    });
+
+    revalidatePath("/stok");
+    revalidatePath("/ikinci-el");
+    revalidatePath("/stok/kategoriler");
+    revalidatePath("/satis");
+    revalidatePath("/servis");
+    revalidatePath("/tedarikciler");
+
+    return { success: true };
+  } catch (error) {
+    console.error("mergeAndDeleteProduct error:", error);
+    return { success: false, error: "Ürünler birleştirilirken bir hata oluştu." };
   }
 }
 

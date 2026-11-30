@@ -41,6 +41,47 @@
 
 ## Degisiklik Gunlugu
 
+- [x] 2026-11-30: `EditProductModal` Kompakt & Kullanıcı Dostu Tasarım Yenilemesi (`src/components/product/edit-product-modal.tsx`):
+  - **Kompakt Yerleşim:** Gereksiz büyük `h-14` input'lar ve `p-8` boşluklar kaldırılarak `h-10` ve 2-3 sütunlu kompakt grid düzenine geçildi (neredeyse tek bakışta scroll'suz düzenleme).
+  - **Yeni Akıllı Özellikler:**
+    - Alış/satış fiyatına göre anlık hesaplanan **Canlı Kâr & Marj Yüzdesi** rozeti eklendi.
+    - Mevcut Stok alanına hızlı **-1 / +1** artırma-azaltma butonları eklendi.
+    - **SKU Kodu** düzenleme alanı ve boş barkodlar için tek tıkla **Otomatik Barkod Üret** (`ensureProductBarcode`) butonu eklendi.
+    - Kategori `<Select>` bileşenindeki `defaultValue` kaynaklı takılma bug'ı `value={watch("categoryId")}` ile düzeltildi.
+
+- [x] 2026-11-30: `@stok` Ürün Silme, Güvenli Arşivleme ve Ürün Birleştirme (Merge) Sistemi:
+  - **Backend Birleştirme & Kullanım Analizi (`product-actions.ts`):**
+    - `getProductUsageSummary(productId)`: Ürünün satış (`saleItems`), servis (`usedInServices`), alım emri (`purchaseItems`), iade (`returns`), stok ve tedarikçi özetini döndürür.
+    - `mergeAndDeleteProduct(sourceId, targetId, options)`: Mükerrer açılmış ürünün tüm `SaleItem`, `ServiceUsedPart`, `PurchaseOrderItem`, `ReturnTicket`, `InventoryMovement`, `InventoryLog` ve `ShortageItem` kayıtlarını tek bir `prisma.$transaction` içinde hedef ürüne aktarır; isteğe bağlı olarak kalan stoğu hedef stoğa ekler, tedarikçiyi ve eksik SKU/barkod bilgisini devreder, ardından kaynak ürünü temizleyip `AuditLog` kaydı oluşturur.
+  - **Silme & Birleştirme Modalı (`DeleteOrMergeProductModal` - `src/components/product/delete-or-merge-product-modal.tsx`):**
+    - `@stok` tablosunda Sil butonuna basıldığında artık doğrudan hata vermek yerine akıllı modal açılır; ürünün sistem kullanım özeti gösterilir.
+    - Geçmişi olan ürünler için **Başka Ürünle Birleştir & Kaldır** (canlı hedef ürün arama + stok/tedarikçi aktarım seçenekleri) veya **Geçmişi Koruyarak Stoktan Kaldır (Arşivle - `force: true`)** seçenekleri sunulur.
+    - Geçmişi olmayan ürünler için **Kalıcı Olarak Sil** veya başka ürüne devretme seçeneği sunulur.
+  - **`StockListTable` Entegrasyonu (`src/components/product/stock-list-table.tsx`):**
+    - `handleDeleteClick` yeni `DeleteOrMergeProductModal`'a bağlandı; silinen/birleştirilen ürün seçili listeden temizlenip tablo yenileniyor.
+
+- [x] 2026-11-30: `@stok` Sayfası Gelişmiş Dışa Aktarma (Filtreye Göre & Toplu Seçim CSV/Excel):
+  - **Sunucu Taraflı Dışa Aktarma (`exportProducts` - `src/lib/actions/product-actions.ts`):**
+    - Daha önce sadece mevcut sayfadaki 50 ürünü dışa aktaran yapı yerine, seçili ürün ID'lerine (`ids`) veya aktif tüm filtrelere uyan **tüm** envanteri sayfa sınırı olmadan çeken `exportProducts` action'ı eklendi.
+  - **Çoklu Modlu Dışa Aktarma Menüsü & Türkçe Excel Desteği (`StockListTable` - `src/components/product/stock-list-table.tsx`):**
+    - "Dışa Aktar" butonu açılır menüye dönüştürüldü: **Seçilen Ürünler** (farklı sayfalardan seçilenler dahil), **Filtrelenen Tüm Ürünler / Tüm Envanter** ve **Sadece Bu Sayfadakiler**.
+    - Toplu seçim aksiyon barına doğrudan **"Seçilenleri Dışa Aktar"** butonu eklendi.
+    - CSV çıktısına UTF-8 BOM (`\uFEFF`), `;` ayraç, tırnak escape ve ek sütunlar (Uyumlu Modeller, Tedarikçi, Raf/Konum, Kritik Stok, Stok Durumu, Satış USD) eklendi.
+
+- [x] 2026-11-30: `@stok` Sayfası Gelişmiş Sunucu Taraflı Filtreleme ve Sıralama Sistemi:
+  - **Sunucu Taraflı Sorgu & Sıralama (`getProducts` - `src/lib/actions/product-actions.ts`):**
+    - `supplierId`, `location` (raf/konum), `inStock` (`stock > 0`) ve sunucu taraflı `sort` (`updated_desc`, `name_asc`, `name_desc`, `stock_asc`, `stock_desc`, `price_asc`, `price_desc`) parametreleri eklendi.
+    - `AND` koşul dizisi (`andConditions`) ile arama, fiyat aralığı, kritik stok, tedarikçi, kategori ve konum filtrelerinin çakışmadan birlikte çalışması sağlandı. `supplier` ilişkisi sorguya dahil edildi.
+  - **URL Parametre Entegrasyonu (`StockTableStream` - `src/components/product/streamed/stock-table-stream.tsx`):**
+    - Daha önce sadece istemci tarafında mevcut sayfadaki 50 ürünü filtreleyen kategori seçimi sunucu taraflı (`categoryId`) hale getirildi.
+    - `supplierId`, `stockStatus` (`ALL`, `IN_STOCK`, `CRITICAL`, `OUT_OF_STOCK`), `minPrice`, `maxPrice`, `minStock`, `maxStock`, `location` ve `sort` parametreleri URL üzerinden sunucuya bağlandı.
+  - **Gelişmiş Filtre Arayüzü (`StockListTable` - `src/components/product/stock-list-table.tsx`):**
+    - Tek "Stoğu Bitenler" butonu yerine 4 durumlu hızlı sekme barı eklendi: **Tümü**, **Stokta Olanlar**, **Kritik Stok**, **Stoğu Bitenler**.
+    - Tedarikçi filtresi dropdown'ı ve arama kutusu için tek tıkla temizleme (`X`) butonu eklendi.
+    - Açılır **Detaylı Filtre** paneli eklendi: Fiyat Aralığı (Min-Max), Stok Adedi Aralığı (Min-Max), Raf/Konum araması ve sunucu taraflı Sıralama seçici.
+    - Aktif filtre olduğunda tek tıkla tüm filtreleri sıfırlayan **"Tümünü Temizle"** butonu eklendi ve `useTableSort` başlangıçta sunucu sıralamasını ezmemesi için `undefined` ile başlatıldı.
+
+
 - [x] 2026-11-18: Müşteri Kapsamlı Faaliyet, Hizmet & Hesap Ekstresi Çıktı Sistemi:
   - **Müşteri Faaliyet Raporu & Ekstre Modalı (`CustomerActivityReportModal`):**
     - Müşteriye bugüne kadar yapılmış tüm satışları, teslim edilen/satılan ürünleri, teknik servis onarım ve cihaz kayıtlarını, kullanılan yedek parçaları, tahsilatları ve cari borç durumunu tek merkezden gösteren kapsamlı çıktı ve ekstre sistemi geliştirildi.
