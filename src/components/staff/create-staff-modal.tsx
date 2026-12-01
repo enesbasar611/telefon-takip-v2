@@ -30,7 +30,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Plus, Loader2, Camera, X, Shield, MapPin, UserPlus, Image as ImageIcon, Settings2, Edit2 } from "lucide-react";
+import { Plus, Loader2, Camera, X, Shield, MapPin, UserPlus, Image as ImageIcon, Settings2, Edit2, Eye, EyeOff, Copy, Sparkles } from "lucide-react";
 import { createStaff, updateStaff, getRoleTemplates } from "@/lib/actions/staff-actions";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -71,9 +71,28 @@ interface CreateStaffModalProps {
 export function CreateStaffModal({ onSuccess, staff }: CreateStaffModalProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const [showPassword, setShowPassword] = useState(false);
   const [roleTemplates, setRoleTemplates] = useState<any[]>([]);
   const [exchangeRate, setExchangeRate] = useState<number>(35.0);
   const { toast } = useToast();
+
+  const handleGeneratePassword = () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#";
+    let generated = "";
+    for (let i = 0; i < 10; i++) {
+      generated += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    setValue("password", generated);
+    setShowPassword(true);
+    toast({ title: "Güçlü şifre oluşturuldu", description: "Şifreyi kopyalayıp personel ile paylaşabilirsiniz." });
+  };
+
+  const handleCopyPassword = () => {
+    const pw = watch("password");
+    if (!pw) return;
+    navigator.clipboard.writeText(pw);
+    toast({ title: "Kopyalandı", description: "Şifre panoya kopyalandı." });
+  };
 
   const {
     register,
@@ -143,6 +162,24 @@ export function CreateStaffModal({ onSuccess, staff }: CreateStaffModalProps) {
   };
 
   const onSubmit = async (data: StaffFormValues) => {
+    const trimmedPw = (data.password || "").trim();
+    if (!staff && trimmedPw.length < 6) {
+      toast({
+        title: "Geçersiz Şifre",
+        description: "Yeni personel şifresi en az 6 karakter olmalıdır.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (staff && trimmedPw.length > 0 && trimmedPw.length < 6) {
+      toast({
+        title: "Geçersiz Şifre",
+        description: "Yeni şifre en az 6 karakter olmalıdır.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     startTransition(async () => {
       const result = staff
         ? await updateStaff(staff.id, data)
@@ -246,8 +283,51 @@ export function CreateStaffModal({ onSuccess, staff }: CreateStaffModalProps) {
               </div>
 
               <div className="space-y-1.5">
-                <Label className="font-medium text-[10px] text-emerald-600 uppercase tracking-widest ml-1">ŞİFRE</Label>
-                <Input {...register("password")} type="password" placeholder={staff ? "Değiştirmek istemiyorsanız boş bırakın" : "*******"} className="h-11 bg-white dark:bg-muted/50 border-none rounded-xl text-xs" />
+                <div className="flex items-center justify-between">
+                  <Label className="font-medium text-[10px] text-emerald-600 uppercase tracking-widest ml-1">
+                    ŞİFRE {!staff && <span className="text-rose-500">*</span>}
+                  </Label>
+                  <button
+                    type="button"
+                    onClick={handleGeneratePassword}
+                    className="text-[10px] font-bold text-emerald-600 hover:text-emerald-500 flex items-center gap-1 transition-colors"
+                    title="Rastgele güçlü şifre oluştur"
+                  >
+                    <Sparkles className="h-3 w-3" /> Güçlü Üret
+                  </button>
+                </div>
+                <div className="relative flex items-center">
+                  <Input
+                    {...register("password")}
+                    type={showPassword ? "text" : "password"}
+                    placeholder={staff ? "Değiştirmek istemiyorsanız boş bırakın" : "En az 6 karakter..."}
+                    className="h-11 bg-white dark:bg-muted/50 border-none rounded-xl text-xs pr-16 font-mono"
+                  />
+                  <div className="absolute right-1.5 flex items-center gap-0.5">
+                    {watch("password") && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={handleCopyPassword}
+                        className="h-7 w-7 text-muted-foreground hover:text-foreground rounded-lg"
+                        title="Şifreyi Kopyala"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="h-7 w-7 text-muted-foreground hover:text-foreground rounded-lg"
+                      title={showPassword ? "Gizle" : "Göster"}
+                    >
+                      {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </Button>
+                  </div>
+                </div>
               </div>
 
               {/* Removed Commission Rate Input */}

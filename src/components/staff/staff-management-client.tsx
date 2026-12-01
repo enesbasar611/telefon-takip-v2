@@ -152,6 +152,26 @@ export function StaffManagementClient({
     const [isCommPending, startCommTransition] = useTransition();
     const [isActionPending, setIsActionPending] = useState(false);
 
+    const handleToggleApproval = async (member: any) => {
+        const nextApproved = member.isApproved === false;
+        const res = await updateStaff(member.id, { isApproved: nextApproved });
+        if (res.success) {
+            toast({
+                title: nextApproved ? "Personel aktifleştirildi" : "Personel girişi durduruldu",
+                description: nextApproved
+                    ? `${member.name} artık sisteme giriş yapabilir.`
+                    : `${member.name} sisteme girişi geçici olarak kapatıldı.`,
+            });
+            refetchStaff();
+        } else {
+            toast({
+                title: "Hata",
+                description: res.error || "Durum güncellenemedi.",
+                variant: "destructive",
+            });
+        }
+    };
+
     // Data fetching
     const { data: staffData, refetch: refetchStaff } = useQuery({
         queryKey: ["staff"],
@@ -599,11 +619,18 @@ export function StaffManagementClient({
                                                                 </Avatar>
                                                                 <div className={cn(
                                                                     "absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-white dark:border-slate-900 shadow-sm",
-                                                                    isOnLeave ? "bg-amber-500" : "bg-emerald-500"
+                                                                    member.isApproved === false ? "bg-rose-500" : isOnLeave ? "bg-amber-500" : "bg-emerald-500"
                                                                 )} />
                                                             </div>
                                                             <div className="flex flex-col gap-0.5">
-                                                                <span className="font-black text-slate-900 dark:text-white text-[13px] tracking-tight">{member.name} {member.surname}</span>
+                                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                                    <span className="font-black text-slate-900 dark:text-white text-[13px] tracking-tight">{member.name} {member.surname}</span>
+                                                                    {member.isApproved === false && (
+                                                                        <Badge variant="outline" className="text-[8px] font-black uppercase px-1.5 py-0 h-4 bg-rose-500/10 text-rose-500 border-rose-500/30">
+                                                                            Pasif
+                                                                        </Badge>
+                                                                    )}
+                                                                </div>
                                                                 <div className="flex flex-col">
                                                                     <span className="text-[10px] text-slate-400 font-bold lowercase tracking-tight leading-tight">{member.email}</span>
                                                                     <span className="text-[9px] text-slate-400 font-medium uppercase tracking-tight mt-0.5">
@@ -688,6 +715,20 @@ export function StaffManagementClient({
                                                                 <Wallet className="h-4 w-4" />
                                                             </Button>
                                                             <CreateStaffModal staff={member} onSuccess={refetchStaff} />
+                                                            <Button
+                                                                size="icon"
+                                                                variant="ghost"
+                                                                title={member.isApproved === false ? "Girişi Aktifleştir" : "Girişi Durdur (Pasife Al)"}
+                                                                className={cn(
+                                                                    "h-9 w-9 rounded-xl border border-transparent transition-all",
+                                                                    member.isApproved === false
+                                                                        ? "text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-500/10"
+                                                                        : "text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-500/10"
+                                                                )}
+                                                                onClick={() => handleToggleApproval(member)}
+                                                            >
+                                                                {member.isApproved === false ? <UserCheck className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                                                            </Button>
                                                             <Button
                                                                 size="icon"
                                                                 variant="ghost"

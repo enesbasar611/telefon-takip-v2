@@ -26,6 +26,17 @@ const CommissionStatus = {
     REJECTED: "REJECTED",
 } as const;
 
+const STAFF_MANAGER_ROLES = new Set<Role>([
+    Role.SUPER_ADMIN,
+    Role.SHOP_MANAGER,
+    Role.ADMIN,
+    Role.MANAGER,
+]);
+
+function isStaffManagerRole(role?: Role | string | null): boolean {
+    return !!role && STAFF_MANAGER_ROLES.has(role as Role);
+}
+
 /**
  * Personele prim ekler (Hizmet veya Satış sonrası)
  * Varsayılan durum: PENDING (Mağaza sahibi onayı bekler)
@@ -46,7 +57,7 @@ export async function createCommission({
     const session = await auth();
     if (!session?.user?.shopId) throw new Error("Yetkisiz erişim");
 
-    const isAdmin = session.user.role !== Role.STAFF;
+    const isAdmin = isStaffManagerRole(session.user.role);
 
     const commission = await (prisma as any).staffCommission.create({
         data: {
@@ -103,7 +114,7 @@ export async function addStaffExpense({
     type: "ADVANCE" | "MEAL" | "TRAVEL" | "DEDUCTION";
 }) {
     const session = await auth();
-    if (!session?.user?.shopId) throw new Error("Yetkisiz erişim");
+    if (!session?.user?.shopId || !isStaffManagerRole(session.user.role)) throw new Error("Yetkisiz erişim");
     if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) throw new Error("Tutar pozitif olmalı");
 
     const staff = await prisma.user.findUnique({
@@ -134,7 +145,7 @@ export async function getEmployeeDashboardData(userId: string, options?: { emplo
     if (!session?.user) throw new Error("Yetkisiz erişim");
 
     // Güvenlik: Çalışan sadece kendi verisini görebilir (Admin/Müdür hariç)
-    if (session.user.id !== userId && session.user.role === Role.STAFF) {
+    if (session.user.id !== userId && !isStaffManagerRole(session.user.role)) {
         throw new Error("Sadece kendi verilerinize erişebilirsiniz");
     }
 
@@ -354,7 +365,7 @@ export async function createLeaveRequest(data: {
  */
 export async function approveLeaveRequest(leaveId: string) {
     const session = await auth();
-    const isAdmin = session?.user?.role !== Role.STAFF;
+    const isAdmin = isStaffManagerRole(session?.user?.role);
     if (!isAdmin) throw new Error("Sadece yöneticiler onaylayabilir");
 
     if (!session?.user?.shopId) throw new Error("Mağaza bilgisi bulunamadı");
@@ -405,7 +416,7 @@ export async function approveLeaveRequest(leaveId: string) {
  */
 export async function rejectLeaveRequest(leaveId: string) {
     const session = await auth();
-    if (session?.user?.role === Role.STAFF) throw new Error("Yetkisiz işlem");
+    if (!isStaffManagerRole(session?.user?.role)) throw new Error("Yetkisiz işlem");
 
     if (!session?.user?.shopId) throw new Error("Mağaza bilgisi bulunamadı");
 
@@ -1045,7 +1056,7 @@ export async function redeemCareerPointsAsBonus(options?: { userId?: string; mod
  */
 export async function getPendingLeaves() {
     const session = await auth();
-    if (!session?.user?.shopId) throw new Error("Yetkisiz erişim");
+    if (!session?.user?.shopId || !isStaffManagerRole(session.user.role)) throw new Error("Yetkisiz erişim");
 
     const leaves = await prisma.leaveRequest.findMany({
         where: {
@@ -1066,7 +1077,9 @@ export async function getPendingLeaves() {
  */
 export async function getStaffLeavesByUserId(userId: string) {
     const session = await auth();
-    if (!session?.user?.shopId) throw new Error("Yetkisiz erişim");
+    if (!session?.user?.shopId || (session.user.id !== userId && !isStaffManagerRole(session.user.role))) {
+        throw new Error("Yetkisiz erişim");
+    }
 
     const leaves = await prisma.leaveRequest.findMany({
         where: {
@@ -1104,7 +1117,7 @@ export async function createMilestone(data: {
     bonusAmount: number;
 }) {
     const session = await auth();
-    if (!session?.user?.shopId) throw new Error("Yetkisiz erişim");
+    if (!session?.user?.shopId || !isStaffManagerRole(session.user.role)) throw new Error("Yetkisiz erişim");
 
     const milestone = await prisma.performanceMilestone.create({
         data: {
@@ -1123,7 +1136,7 @@ export async function createMilestone(data: {
  */
 export async function deleteMilestone(id: string) {
     const session = await auth();
-    if (!session?.user?.shopId) throw new Error("Yetkisiz erişim");
+    if (!session?.user?.shopId || !isStaffManagerRole(session.user.role)) throw new Error("Yetkisiz erişim");
 
     await prisma.performanceMilestone.delete({
         where: { id, shopId: session.user.shopId }
@@ -1138,7 +1151,7 @@ export async function deleteMilestone(id: string) {
  */
 export async function getFinanceAccounts() {
     const session = await auth();
-    if (!session?.user?.shopId) throw new Error("Yetkisiz erişim");
+    if (!session?.user?.shopId || !isStaffManagerRole(session.user.role)) throw new Error("Yetkisiz erişim");
 
     const accounts = await prisma.financeAccount.findMany({
         where: {

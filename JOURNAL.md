@@ -41,6 +41,20 @@
 
 ## Degisiklik Gunlugu
 
+- [x] 2026-12-01: Personel Yönetimi Güvenlik Sertleştirme, Şifre Politikası & Erişim Kontrolü İyileştirmeleri:
+  - **Sunucu Tarafı Güvenlik (`src/lib/actions/staff-actions.ts`):**
+    - Tüm yönetim aksiyonlarına (`createStaff`, `updateStaff`, `deleteStaff`, `assignLeave`, `deleteLeave`, `updateRoleTemplate`) `requireStaffManager()` (`SUPER_ADMIN`, `SHOP_MANAGER`, `ADMIN`, `MANAGER`) yetki kontrolü eklendi.
+    - `updateStaff` içindeki kontrolsüz `...data` yayılımı (Mass Assignment) kaldırılarak açık alan whitelist'i uygulandı; kendi hesabını pasife alma ve yetkisiz rol atama engellendi.
+    - `createStaff` içindeki güvensiz `"password123"` varsayılan şifre fallback'i kaldırıldı; minimum 6 karakter zorunluluğu getirildi.
+    - `getStaff` çıktısından `password` hash, `verificationCode` ve `lastVerificationSent` alanları `sanitizeStaffForClient` ile temizlendi (`hasPassword: boolean` olarak döndürülüyor).
+    - `deleteStaff` içindeki parametresiz `$executeRawUnsafe` çağrıları Prisma'nın parametreli `updateMany` işlemlerine geçirildi (SQL Injection kapatıldı) ve `financeAccount` sorgusuna `shopId` filtresi eklendi (IDOR kapatıldı).
+    - `getStaffLogs` sorgularına `take: 100` ve `orderBy: { createdAt: "desc" }` sınırı eklenerek performans darboğazı giderildi.
+  - **Finansal & İzin Yetki Kontrolleri (`src/lib/actions/staff-finance-actions.ts`):**
+    - Hatalı `role !== Role.STAFF` kontrolleri `isStaffManagerRole()` (`SUPER_ADMIN`, `SHOP_MANAGER`, `ADMIN`, `MANAGER`) ile değiştirildi; `createCommission`, `approveLeaveRequest`, `rejectLeaveRequest`, `addStaffExpense`, `getEmployeeDashboardData`, `getPendingLeaves`, `getStaffLeavesByUserId`, `createMilestone`, `deleteMilestone`, `getFinanceAccounts` güvenli hale getirildi.
+  - **Şifre UX & Hesap Dondurma (`CreateStaffModal`, `StaffManagementClient`):**
+    - `CreateStaffModal` içinde yeni personel için en az 6 karakter şifre zorunlu kılındı; **Göster/Gizle**, **Güçlü Şifre Üret** ve **Kopyala** butonları eklendi.
+    - `StaffManagementClient` personel listesine silmeden erişimi kesebilen **"Girişi Durdur / Aktifleştir" (`isApproved` toggle)** butonu ve **Pasif** durum rozeti eklendi.
+
 - [x] 2026-12-01: Kasa Raporu Carousel Yenilemesi, Ana Ekran Bakiye Ayrıştırması ve Aylık Kapanış Kısayolları:
   - **Ana Ekran Bakiye Düzeltmesi (`dashboard-actions.ts`, `dashboard-detail-actions.ts`):**
     - Ana ekrandaki "Kasa Bakiyesi" kartı ve detay modalı (`getCashBalanceMonthlyDetails`) doğrudan DB `balance` alanı yerine `getComputedAccounts(shopId)` kullanacak şekilde güncellendi; aylık kasa kapanışı yapıldığında arşivlenen bakiye artık ana ekranda görünmüyor, ana ekran canlı (kapanış sonrası) bakiyeyi gösteriyor.

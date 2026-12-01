@@ -10,6 +10,38 @@ import { getDefaultStaffPermissions } from "@/lib/staff-permissions";
 import { recordAuditLog } from "./audit-actions";
 import { createStaffArchive } from "./staff-finance-actions";
 
+const STAFF_MANAGER_ROLES = new Set<Role>([
+    Role.SUPER_ADMIN,
+    Role.SHOP_MANAGER,
+    Role.ADMIN,
+    Role.MANAGER,
+]);
+
+const SHOP_OWNER_ROLES = new Set<Role>([
+    Role.SUPER_ADMIN,
+    Role.SHOP_MANAGER,
+    Role.ADMIN,
+]);
+
+async function requireStaffManager() {
+    const session = await auth();
+    const shopId = await getShopId();
+    const role = session?.user?.role as Role | undefined;
+    if (!session?.user?.id || !shopId || !role || !STAFF_MANAGER_ROLES.has(role)) {
+        throw new Error("Bu işlem için personel yönetimi yetkisi gereklidir.");
+    }
+    return { session, shopId, userId: session.user.id, role };
+}
+
+function sanitizeStaffForClient(user: any) {
+    if (!user) return user;
+    const { password, verificationCode, lastVerificationSent, ...safeUser } = user;
+    return {
+        ...safeUser,
+        hasPassword: Boolean(password),
+    };
+}
+
 /**
  * Yardımcı: Ortak revalidasyon işlemleri
  */
@@ -54,7 +86,7 @@ export const getStaff = async (shopId?: string) => {
             },
             orderBy: { createdAt: "desc" }
         });
-        return serializePrisma(staff);
+        return serializePrisma(staff.map(sanitizeStaffForClient));
     } catch (error) {
         console.error("getStaff error:", error);
         return [];
@@ -113,18 +145,28 @@ export async function getProfile() {
  */
 export async function createStaff(data: any) {
     try {
-        const shopId = await getShopId();
-        const session = await auth();
+        const { shopId, role: callerRole } = await requireStaffManager();
 
-        if (data.role === Role.SUPER_ADMIN && session?.user?.role !== Role.SUPER_ADMIN) {
+        if (data.role === Role.SUPER_ADMIN && callerRole !== Role.SUPER_ADMIN) {
             return { success: false, error: "Yetki yetersiz." };
         }
+        if ((data.role === Role.ADMIN || data.role === Role.SHOP_MANAGER) && !SHOP_OWNER_ROLES.has(callerRole)) {
+            return { success: false, error: "Yönetici hesabı oluşturma yetkiniz yok." };
+        }
 
-        const normalizedEmail = data.email.toLowerCase();
+        const rawPassword = typeof data.password === "string" ? data.password.trim() : "";
+        if (rawPassword.length < 6) {
+            return { success: false, error: "Personel şifresi en az 6 karakter olmalıdır." };
+        }
+
+        const normalizedEmail = String(data.email || "").trim().toLowerCase();
+        if (!normalizedEmail) {
+            return { success: false, error: "Geçerli bir e-posta adresi giriniz." };
+        }
         const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
         if (existing) return { success: false, error: "Bu e-posta zaten kullanımda." };
 
-        const hashedPassword = await bcrypt.hash(data.password || "password123", 10);
+        const hashedPassword = await bcrypt.hash(rawPassword, 10);
         const defaults = getDefaultStaffPermissions(data.role);
 
         const user = await (prisma.user as any).create({
@@ -158,9 +200,9 @@ export async function createStaff(data: any) {
             message: `${user.name} personeli eklendi.`
         });
 
-        return { success: true, user: serializePrisma(user) };
-    } catch (error) {
-        return { success: false, error: "Personel eklenemedi." };
+        return { success: true, user: serializePrisma(sanitizeStaffForClient(user)) };
+    } catch (error: any) {
+        return { success: false, error: error?.message || "Personel eklenemedi." };
     }
 }
 
@@ -169,25 +211,57 @@ export async function createStaff(data: any) {
  */
 export async function updateStaff(userId: string, data: any) {
     try {
-        const shopId = await getShopId();
-        const session = await auth();
+        const { shopId, userId: callerId, role: callerRole } = await requireStaffManager();
         const target = await prisma.user.findUnique({ where: { id: userId, shopId } });
 
         if (!target) return { success: false, error: "Personel bulunamadı." };
-        if (target.role === Role.SUPER_ADMIN && session?.user?.id !== userId && session?.user?.role !== Role.SUPER_ADMIN) {
+        if (target.role === Role.SUPER_ADMIN && callerId !== userId && callerRole !== Role.SUPER_ADMIN) {
             return { success: false, error: "Süper Admin yetkisi korunuyor." };
         }
+        if (data.role === Role.SUPER_ADMIN && callerRole !== Role.SUPER_ADMIN) {
+            return { success: false, error: "Süper Admin rolü atanamaz." };
+        }
+        if ((data.role === Role.ADMIN || data.role === Role.SHOP_MANAGER) && !SHOP_OWNER_ROLES.has(callerRole)) {
+            return { success: false, error: "Yönetici rolü atama yetkiniz yok." };
+        }
+        if (typeof data.isApproved === "boolean" && !data.isApproved && callerId === userId) {
+            return { success: false, error: "Kendi hesabınızı pasife alamazsınız." };
+        }
 
-        const updateData: any = { ...data };
-        if (data.name) updateData.name = formatName(data.name);
-        if (data.surname) updateData.surname = formatName(data.surname);
-        if (data.phone) updateData.phone = data.phone.replace(/\D/g, '');
-        if (data.baseSalary !== undefined) updateData.baseSalary = Number(data.baseSalary);
+        const updateData: any = {};
+        if (data.name !== undefined) updateData.name = formatName(data.name);
+        if (data.surname !== undefined) updateData.surname = data.surname ? formatName(data.surname) : null;
+        if (data.email !== undefined) {
+            const nextEmail = String(data.email).trim().toLowerCase();
+            if (nextEmail && nextEmail !== target.email?.toLowerCase()) {
+                const emailOwner = await prisma.user.findUnique({ where: { email: nextEmail }, select: { id: true } });
+                if (emailOwner && emailOwner.id !== userId) {
+                    return { success: false, error: "Bu e-posta başka bir kullanıcıda kayıtlı." };
+                }
+                updateData.email = nextEmail;
+            }
+        }
+        if (data.phone !== undefined) updateData.phone = data.phone ? String(data.phone).replace(/\D/g, '') : null;
+        if (data.image !== undefined) updateData.image = data.image;
+        if (data.role !== undefined) updateData.role = data.role;
+        if (typeof data.canSell === "boolean") updateData.canSell = data.canSell;
+        if (typeof data.canService === "boolean") updateData.canService = data.canService;
+        if (typeof data.canStock === "boolean") updateData.canStock = data.canStock;
+        if (typeof data.canFinance === "boolean") updateData.canFinance = data.canFinance;
+        if (typeof data.canDelete === "boolean") updateData.canDelete = data.canDelete;
+        if (typeof data.canEdit === "boolean") updateData.canEdit = data.canEdit;
+        if (typeof data.isApproved === "boolean") updateData.isApproved = data.isApproved;
+        if (data.baseSalary !== undefined) updateData.baseSalary = Math.max(0, Number(data.baseSalary || 0));
+        if (data.salaryCurrency !== undefined) updateData.salaryCurrency = data.salaryCurrency === "USD" ? "USD" : "TRY";
         if (data.salaryPaymentDay !== undefined) updateData.salaryPaymentDay = Math.min(31, Math.max(1, Number(data.salaryPaymentDay || 1)));
-        if (data.serviceCommissionAmount !== undefined) updateData.serviceCommissionAmount = Number(data.serviceCommissionAmount);
+        if (data.serviceCommissionAmount !== undefined) updateData.serviceCommissionAmount = Math.max(0, Number(data.serviceCommissionAmount || 0));
 
-        if (data.password?.length > 0) updateData.password = await bcrypt.hash(data.password, 10);
-        else delete updateData.password;
+        if (typeof data.password === "string" && data.password.trim().length > 0) {
+            if (data.password.trim().length < 6) {
+                return { success: false, error: "Yeni şifre en az 6 karakter olmalıdır." };
+            }
+            updateData.password = await bcrypt.hash(data.password.trim(), 10);
+        }
 
         await (prisma.user as any).update({ where: { id: userId, shopId }, data: updateData });
 
@@ -199,8 +273,8 @@ export async function updateStaff(userId: string, data: any) {
         });
 
         return { success: true };
-    } catch (error) {
-        return { success: false, error: "Güncelleme başarısız." };
+    } catch (error: any) {
+        return { success: false, error: error?.message || "Güncelleme başarısız." };
     }
 }
 
@@ -234,53 +308,75 @@ export async function checkStaffDeletion(userId: string) {
  */
 export async function deleteStaff(userId: string, options?: any) {
     try {
-        const shopId = await getShopId();
-        const session = await auth();
+        const { shopId, userId: callerId, role: callerRole } = await requireStaffManager();
+        if (callerId === userId) return { success: false, error: "Kendi hesabınızı silemezsiniz." };
+
         const targetUser = await prisma.user.findUnique({ where: { id: userId, shopId } });
         if (!targetUser) return { success: false, error: "Personel bulunamadı." };
-        if (targetUser.role === Role.SUPER_ADMIN && session?.user?.role !== Role.SUPER_ADMIN) return { success: false, error: "Süper Admin silinemez." };
-
-        // FAZ 1: Arşiv ve Nullable İşlemler
-        await createStaffArchive(userId, undefined, { employmentEndedAt: new Date(), closeReason: "STAFF_DELETE" });
-        const tables = ["Transaction", "Sale", "ReturnTicket", "InventoryLog", "ServiceTicket", "DailySession"];
-        for (const t of tables) {
-            try { await prisma.$executeRawUnsafe(`ALTER TABLE "${t}" ALTER COLUMN "${t === "ServiceTicket" ? "createdById" : (t === "DailySession" ? "openedById" : "userId")}" DROP NOT NULL`); } catch (e) { }
+        if (targetUser.role === Role.SUPER_ADMIN && callerRole !== Role.SUPER_ADMIN) {
+            return { success: false, error: "Süper Admin silinemez." };
         }
 
-        // Maaş Ödemesi
+        // FAZ 1: Arşiv ve Maaş Ödemesi
+        await createStaffArchive(userId, undefined, { employmentEndedAt: new Date(), closeReason: "STAFF_DELETE" });
+
         if (options?.salaryPayment?.amount > 0) {
-            const acc = await prisma.financeAccount.findUnique({ where: { id: options.salaryPayment.accountId } });
+            const acc = await prisma.financeAccount.findFirst({
+                where: { id: options.salaryPayment.accountId, shopId }
+            });
             if (acc) {
-                const bal = Number(acc.balance) - options.salaryPayment.amount;
-                await prisma.transaction.create({ data: { type: "EXPENSE", amount: options.salaryPayment.amount, description: options.salaryPayment.description, category: "MAAŞ", paymentMethod: acc.type === "CASH" ? "CASH" : "TRANSFER", financeAccountId: acc.id, userId: session!.user.id, shopId, runningBalance: bal } });
-                await prisma.financeAccount.update({ where: { id: acc.id }, data: { balance: bal, availableBalance: acc.type === "CREDIT_CARD" ? (Number(acc.limit || 0) - bal) : bal } });
+                const bal = Number(acc.balance) - Number(options.salaryPayment.amount);
+                await prisma.transaction.create({
+                    data: {
+                        type: "EXPENSE",
+                        amount: Number(options.salaryPayment.amount),
+                        description: options.salaryPayment.description,
+                        category: "MAAŞ",
+                        paymentMethod: acc.type === "CASH" ? "CASH" : "TRANSFER",
+                        financeAccountId: acc.id,
+                        userId: callerId,
+                        shopId,
+                        runningBalance: bal
+                    }
+                });
+                await prisma.financeAccount.update({
+                    where: { id: acc.id },
+                    data: { balance: bal, availableBalance: acc.type === "CREDIT_CARD" ? (Number(acc.limit || 0) - bal) : bal }
+                });
             }
         }
 
-        // FAZ 2: Hızlı Transaction
+        // FAZ 2: Parametreli Prisma Transaction (SQL Injection korumalı)
         await prisma.$transaction(async (tx) => {
             if (options?.action === 'TRANSFER' && options.transferToId) {
-                await tx.shortageItem.updateMany({ where: { assignedToId: userId, isResolved: false }, data: { assignedToId: options.transferToId } });
-                await tx.serviceTicket.updateMany({ where: { technicianId: userId, status: { not: "DELIVERED" } }, data: { technicianId: options.transferToId } });
+                await tx.shortageItem.updateMany({ where: { assignedToId: userId, shopId, isResolved: false }, data: { assignedToId: options.transferToId } });
+                await tx.serviceTicket.updateMany({ where: { technicianId: userId, shopId, status: { not: "DELIVERED" } }, data: { technicianId: options.transferToId } });
             } else if (options?.action === 'DELETE_ALL') {
-                await tx.shortageItem.deleteMany({ where: { assignedToId: userId, isResolved: false } });
+                await tx.shortageItem.deleteMany({ where: { assignedToId: userId, shopId, isResolved: false } });
             } else {
-                await tx.shortageItem.updateMany({ where: { assignedToId: userId, isResolved: false }, data: { assignedToId: null } });
-                await tx.serviceTicket.updateMany({ where: { technicianId: userId, status: { not: "DELIVERED" } }, data: { technicianId: null } });
+                await tx.shortageItem.updateMany({ where: { assignedToId: userId, shopId, isResolved: false }, data: { assignedToId: null } });
+                await tx.serviceTicket.updateMany({ where: { technicianId: userId, shopId, status: { not: "DELIVERED" } }, data: { technicianId: null } });
             }
 
-            const rawUpdate = (table: string, col: string) => tx.$executeRawUnsafe(`UPDATE "${table}" SET "${col}" = NULL WHERE "${col}" = '${userId}'`);
             await Promise.all([
-                rawUpdate("Transaction", "userId"), rawUpdate("Sale", "userId"), rawUpdate("ReturnTicket", "userId"),
-                rawUpdate("InventoryLog", "userId"), rawUpdate("ServiceTicket", "createdById"), rawUpdate("ServiceTicket", "technicianId"),
-                rawUpdate("DailySession", "openedById"), rawUpdate("DailySession", "closedById"), rawUpdate("PurchaseOrder", "responsibleId"),
-                rawUpdate("Reminder", "assignedTo"), rawUpdate("AuditLog", "userId"), rawUpdate("MonthlyStaffArchive", "userId")
+                tx.transaction.updateMany({ where: { userId, shopId }, data: { userId: null } }),
+                tx.sale.updateMany({ where: { userId, shopId }, data: { userId: null } }),
+                tx.returnTicket.updateMany({ where: { userId, shopId }, data: { userId: null } }),
+                tx.inventoryLog.updateMany({ where: { userId, shopId }, data: { userId: null } }),
+                tx.serviceTicket.updateMany({ where: { createdById: userId, shopId }, data: { createdById: null } }),
+                tx.serviceTicket.updateMany({ where: { technicianId: userId, shopId }, data: { technicianId: null } }),
+                tx.dailySession.updateMany({ where: { openedById: userId, shopId }, data: { openedById: null } }),
+                tx.dailySession.updateMany({ where: { closedById: userId, shopId }, data: { closedById: null } }),
+                tx.purchaseOrder.updateMany({ where: { responsibleId: userId, shopId }, data: { responsibleId: null } }),
+                tx.reminder.updateMany({ where: { assignedTo: userId, shopId }, data: { assignedTo: null } }),
+                tx.auditLog.updateMany({ where: { userId, shopId }, data: { userId: null } }),
+                (tx as any).monthlyStaffArchive.updateMany({ where: { userId, shopId }, data: { userId: null } }),
             ]);
 
-            await tx.staffCommission.deleteMany({ where: { userId } });
-            await tx.staffExpense.deleteMany({ where: { userId } });
-            await tx.leaveRequest.deleteMany({ where: { userId } });
-            await tx.user.delete({ where: { id: userId } });
+            await tx.staffCommission.deleteMany({ where: { userId, shopId } });
+            await tx.staffExpense.deleteMany({ where: { userId, shopId } });
+            await tx.leaveRequest.deleteMany({ where: { userId, shopId } });
+            await tx.user.delete({ where: { id: userId, shopId } });
         }, { timeout: 30000 });
 
         // FAZ 3: Temizlik
@@ -332,9 +428,9 @@ export async function getStaffLogs(page = 1, limit = 10, search?: string, date?:
             where.createdAt = { gte: d, lte: new Date(d.getTime() + 86400000) };
         }
         const [svc, sls, adt] = await Promise.all([
-            prisma.serviceLog.findMany({ where, include: { ticket: { include: { technician: true } } } }),
-            prisma.sale.findMany({ where, include: { user: true } }),
-            prisma.auditLog.findMany({ where, include: { user: true } })
+            prisma.serviceLog.findMany({ where, take: 100, orderBy: { createdAt: "desc" }, include: { ticket: { include: { technician: { select: { id: true, name: true, surname: true } } } } } }),
+            prisma.sale.findMany({ where, take: 100, orderBy: { createdAt: "desc" }, include: { user: { select: { id: true, name: true, surname: true } } } }),
+            prisma.auditLog.findMany({ where, take: 100, orderBy: { createdAt: "desc" }, include: { user: { select: { id: true, name: true, surname: true } } } })
         ]);
         let logs = formatLogs(svc, sls, adt);
         if (search) logs = logs.filter(l => l.user?.name?.toLowerCase().includes(search.toLowerCase()) || l.message.toLowerCase().includes(search.toLowerCase()));
@@ -385,7 +481,7 @@ export async function updateDashboardLayout(l: any) {
 
 export async function assignLeave(d: any) {
     try {
-        const sid = await getShopId();
+        const { shopId: sid } = await requireStaffManager();
         await prisma.leaveRequest.create({ data: { ...d, shopId: sid } });
         await triggerStaffRevalidate(sid);
         return { success: true };
@@ -394,7 +490,7 @@ export async function assignLeave(d: any) {
 
 export async function deleteLeave(id: string) {
     try {
-        const sid = await getShopId();
+        const { shopId: sid } = await requireStaffManager();
         await prisma.leaveRequest.delete({ where: { id, shopId: sid } });
         await triggerStaffRevalidate(sid);
         return { success: true };
@@ -425,6 +521,7 @@ export async function getMonthlyStaffReport(m?: number, y?: number) {
 
 export async function updateRoleTemplate(role: Role, p: any) {
     try {
+        await requireStaffManager();
         const res = await (prisma as any).rolePermission.upsert({ where: { role }, update: p, create: { role, ...p } });
         revalidatePath("/personel");
         return { success: true, template: serializePrisma(res) };
