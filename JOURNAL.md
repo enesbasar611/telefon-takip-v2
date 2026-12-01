@@ -41,6 +41,20 @@
 
 ## Degisiklik Gunlugu
 
+- [x] 2026-12-01: Kasa Raporu Carousel Yenilemesi, Ana Ekran Bakiye Ayrıştırması ve Aylık Kapanış Kısayolları:
+  - **Ana Ekran Bakiye Düzeltmesi (`dashboard-actions.ts`, `dashboard-detail-actions.ts`):**
+    - Ana ekrandaki "Kasa Bakiyesi" kartı ve detay modalı (`getCashBalanceMonthlyDetails`) doğrudan DB `balance` alanı yerine `getComputedAccounts(shopId)` kullanacak şekilde güncellendi; aylık kasa kapanışı yapıldığında arşivlenen bakiye artık ana ekranda görünmüyor, ana ekran canlı (kapanış sonrası) bakiyeyi gösteriyor.
+  - **Kasa Sıfırlama & Arşiv Carousel + Kümülatif Özet (`CashResetReport` - `src/components/finance/cash-reset-report.tsx`):**
+    - Alt alta uzayan kapanış listesi kaldırılarak yatay **Carousel** tasarımına geçildi; kartlarda sade biçimde sadece **Ay / Dönem Adı** ve **Kapanış Bakiyesi** yer alıyor.
+    - Üst kısma geçmiş ayların kümülatif özetini (Arşivlenen/Cebe Kalan, Geçmiş Toplam Gelir, Geçmiş Toplam Gider, Dönem Net Fark) kuruşuna kadar gösteren 4'lü kompakt KPI şeridi eklendi.
+  - **Kapanış Detay Modalı & Tıklanabilir Kısayollar (`CashResetDetailModal` - `src/components/finance/cash-reset-detail-modal.tsx`, `finance-actions.ts`):**
+    - `getCashRegisterResetReport` her kapanış dönemi için kesin gelir, gider, net hareket ve satış hacmi verilerini döndürecek şekilde zenginleştirildi.
+    - Modal içinde **Toplam Gelir**, **Toplam Gider** ve **Kasadaki Tutar** kartları tıklanabilir kısayola dönüştürüldü; örneğin Gider kartına tıklandığında modal kapanıp Finansal Hareketler tablosunu doğrudan o ayın giderlerine filtreleyerek kaydırıyor.
+    - `deleteCashRegisterReset(resetId, mode)` güncellendi: Kapanış silerken **"Bu Aya Aktar & Sil"** (`CARRY_OVER`) veya **"Tamamen Sil (Bu Aya Aktarılmasın)"** (`DELETE_ONLY` - kesim noktasını koruyup `PURGED` olarak arşivden kaldırır) seçenekleri eklendi. Her iki modda da satışlar, arşiv kayıtları ve stok adetleri korunur (stok iadesi yapılmaz); `CashResetDetailModal` uyarı metni bu doğrultuda netleştirildi.
+  - **Finansal Hareketler & Kompakt Tasarım (`TransactionHistory`, `FinanceDashboard`):**
+    - `TransactionHistory` varsayılan tarih filtresi `THIS_MONTH` ("Bu Ay") olarak ayarlandı ve dışarıdan gelen `MONTH_YYYY-MM` ay filtreleme event'i (`finance:filter-history`) eklendi.
+    - `FinanceDashboard` kartlarındaki gereksiz boşluklar ve aşırı büyük padding'ler sıkılaştırıldı.
+
 - [x] 2026-11-30: `EditProductModal` Kompakt & Kullanıcı Dostu Tasarım Yenilemesi (`src/components/product/edit-product-modal.tsx`):
   - **Kompakt Yerleşim:** Gereksiz büyük `h-14` input'lar ve `p-8` boşluklar kaldırılarak `h-10` ve 2-3 sütunlu kompakt grid düzenine geçildi (neredeyse tek bakışta scroll'suz düzenleme).
   - **Yeni Akıllı Özellikler:**

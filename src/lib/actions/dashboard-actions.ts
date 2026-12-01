@@ -7,6 +7,7 @@ import { serializePrisma } from "@/lib/utils";
 import { startOfDay, endOfDay, startOfMonth, endOfMonth, subDays, subMonths, eachDayOfInterval, format } from "date-fns";
 import { tr } from "date-fns/locale";
 import { getExchangeRates } from "@/lib/actions/currency-actions";
+import { getComputedAccounts } from "@/lib/actions/finance-actions";
 import { convertTransactionAmount, isTransactionCurrency } from "@/lib/finance/transaction-currency";
 import { calculateServiceProfitAnalytics } from "@/lib/service/service-profit-analytics";
 
@@ -131,7 +132,7 @@ const loadDashboardStatsForShop = cache(async (shopId: string) => {
     pendingServices,
     totalDebtData,
     products,
-    cashAccounts,
+    computedAccounts,
     serviceIncomeTxs,
     collectionsTxs,
     readyTickets,
@@ -161,11 +162,8 @@ const loadDashboardStatsForShop = cache(async (shopId: string) => {
       where: { shopId },
       select: { id: true, stock: true, criticalStock: true }
     }),
-    // Total Cash Balance (Sum of all CASH type accounts)
-    prisma.financeAccount.findMany({
-      where: { shopId, type: "CASH", isActive: true },
-      select: { balance: true }
-    }),
+    // Total Cash & Bank/POS Balance (computed post-reset so archived closings stay in Kasa Raporu only)
+    getComputedAccounts(shopId),
     // Service Income (today) - normalized currency & excluding uncollected DEBT
     prisma.transaction.findMany({
       where: {
@@ -203,7 +201,6 @@ const loadDashboardStatsForShop = cache(async (shopId: string) => {
     active90dSaleProducts,
     last30dSalesAgg,
     overdueServicesCount,
-    bankPosAccounts,
   ] = await Promise.all([
     prisma.sale.findMany({
       where: { shopId, createdAt: { gte: monthStart, lte: endOfDay(new Date()) }, finalAmount: { gt: 0 } },
@@ -267,10 +264,6 @@ const loadDashboardStatsForShop = cache(async (shopId: string) => {
         estimatedDeliveryDate: { lt: now }
       }
     }),
-    prisma.financeAccount.findMany({
-      where: { shopId, type: { in: ["BANK", "POS"] }, isActive: true },
-      select: { balance: true }
-    }),
   ]);
 
   const todayRepairIncome = sumTransactionsInTry(serviceIncomeTxs, profitRates);
@@ -315,8 +308,12 @@ const loadDashboardStatsForShop = cache(async (shopId: string) => {
   const outOfStockCount = products.filter(p => p.stock <= 0).length;
   const active90dIds = new Set(active90dSaleProducts.map(item => item.productId));
   const deadStockCount = products.filter(p => p.stock > 0 && !active90dIds.has(p.id)).length;
-  const cashBalance = cashAccounts.reduce((sum, acc) => sum + Number(acc.balance), 0);
-  const bankPosBalance = bankPosAccounts.reduce((sum, acc) => sum + Number(acc.balance), 0);
+  const cashBalance = computedAccounts
+    .filter((acc: any) => acc.type === "CASH")
+    .reduce((sum: number, acc: any) => sum + Number(acc.balance || 0), 0);
+  const bankPosBalance = computedAccounts
+    .filter((acc: any) => acc.type === "BANK" || acc.type === "POS")
+    .reduce((sum: number, acc: any) => sum + Number(acc.balance || 0), 0);
 
   return serializePrisma({
     totalSales: Number(totalSalesData?._sum?.finalAmount || 0),

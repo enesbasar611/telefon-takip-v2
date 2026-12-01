@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { Card, CardContent, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
@@ -385,12 +385,27 @@ export function TransactionHistory({
     const [paymentFilter, setPaymentFilter] = useState<string>("ALL");
     const [typeFilter, setTypeFilter] = useState<"ALL" | "INCOME" | "EXPENSE">("ALL");
     const [accountFilter, setAccountFilter] = useState<string>("ALL");
-    const [dateFilter, setDateFilter] = useState<"ALL" | "TODAY" | "YESTERDAY" | "THIS_WEEK" | "THIS_MONTH">("ALL");
+    const [dateFilter, setDateFilter] = useState<string>("THIS_MONTH");
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [deleteSaleId, setDeleteSaleId] = useState<string | null>(null);
     const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+
+    useEffect(() => {
+        const handleExternalFilter = (e: any) => {
+            const detail = e?.detail;
+            if (!detail) return;
+            if (detail.monthKey) {
+                setDateFilter(`MONTH_${detail.monthKey}`);
+            }
+            if (detail.typeFilter === "INCOME" || detail.typeFilter === "EXPENSE" || detail.typeFilter === "ALL") {
+                setTypeFilter(detail.typeFilter);
+            }
+        };
+        window.addEventListener("finance:filter-history", handleExternalFilter);
+        return () => window.removeEventListener("finance:filter-history", handleExternalFilter);
+    }, []);
 
     const queryClient = useQueryClient();
     const { rates } = useDashboardData();
@@ -417,13 +432,13 @@ export function TransactionHistory({
         return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
     }, [transactions]);
 
-    const isFilterActive = paymentFilter !== "ALL" || typeFilter !== "ALL" || accountFilter !== "ALL" || dateFilter !== "ALL" || search.trim().length > 0;
+    const isFilterActive = paymentFilter !== "ALL" || typeFilter !== "ALL" || accountFilter !== "ALL" || dateFilter !== "THIS_MONTH" || search.trim().length > 0;
 
     const resetFilters = () => {
         setPaymentFilter("ALL");
         setTypeFilter("ALL");
         setAccountFilter("ALL");
-        setDateFilter("ALL");
+        setDateFilter("THIS_MONTH");
         onSearchChange("");
     };
 
@@ -458,6 +473,10 @@ export function TransactionHistory({
                     else if (dateFilter === "YESTERDAY") matchDate = isYesterday(d);
                     else if (dateFilter === "THIS_WEEK") matchDate = isThisWeek(d, { weekStartsOn: 1 });
                     else if (dateFilter === "THIS_MONTH") matchDate = isThisMonth(d);
+                    else if (dateFilter.startsWith("MONTH_")) {
+                        const [yStr, mStr] = dateFilter.replace("MONTH_", "").split("-");
+                        matchDate = d.getFullYear() === Number(yStr) && d.getMonth() + 1 === Number(mStr);
+                    }
                 } else {
                     matchDate = false;
                 }
@@ -657,7 +676,7 @@ export function TransactionHistory({
     };
 
     return (
-        <Card className="border-zinc-200 dark:border-zinc-800 shadow-sm overflow-hidden bg-card/50 backdrop-blur-sm rounded-[2rem]">
+        <Card id="transaction-history-section" className="border-zinc-200 dark:border-zinc-800 shadow-sm overflow-hidden bg-card/50 backdrop-blur-sm rounded-[2rem]">
             <div className="p-4 md:p-6 border-b border-zinc-200 dark:border-zinc-800 flex flex-col gap-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div className="flex items-center gap-3">
@@ -799,16 +818,22 @@ export function TransactionHistory({
                         </div>
 
                         <div className="w-[160px]">
-                            <Select value={dateFilter} onValueChange={(v) => setDateFilter(v as any)}>
+                            <Select value={dateFilter} onValueChange={(v) => setDateFilter(v)}>
                                 <SelectTrigger className="h-8 rounded-xl text-xs border-zinc-200 dark:border-zinc-800 bg-muted/20">
                                     <SelectValue placeholder="Tarih Filtresi" />
                                 </SelectTrigger>
                                 <SelectContent className="rounded-xl">
-                                    <SelectItem value="ALL">Tüm Zamanlar</SelectItem>
+                                    {dateFilter.startsWith("MONTH_") && (() => {
+                                        const [y, m] = dateFilter.replace("MONTH_", "").split("-");
+                                        const monthNames = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+                                        const label = `${monthNames[Number(m) - 1] || m} ${y}`;
+                                        return <SelectItem value={dateFilter}>{label}</SelectItem>;
+                                    })()}
+                                    <SelectItem value="THIS_MONTH">Bu Ay</SelectItem>
                                     <SelectItem value="TODAY">Bugün</SelectItem>
                                     <SelectItem value="YESTERDAY">Dün</SelectItem>
                                     <SelectItem value="THIS_WEEK">Bu Hafta</SelectItem>
-                                    <SelectItem value="THIS_MONTH">Bu Ay</SelectItem>
+                                    <SelectItem value="ALL">Tüm Zamanlar</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>

@@ -5,6 +5,7 @@ import { serializePrisma } from "@/lib/utils";
 import { startOfDay, endOfDay, startOfMonth, endOfMonth, format } from "date-fns";
 import { tr } from "date-fns/locale";
 import { getShopId } from "@/lib/auth";
+import { getComputedAccounts } from "@/lib/actions/finance-actions";
 
 export async function getDebtDetails() {
     try {
@@ -285,14 +286,22 @@ export async function getCashBalanceMonthlyDetails(params?: { year?: number; mon
 
         const monthStart = startOfMonth(new Date(year, month, 1));
         const monthEnd = endOfMonth(new Date(year, month, 1));
+        const isCurrentMonth = year === now.getFullYear() && month === now.getMonth();
 
-        // 1. CASH Accounts
-        const cashAccounts = await prisma.financeAccount.findMany({
-            where: { shopId, type: "CASH", isActive: true },
-            select: { id: true, name: true, balance: true, currency: true }
-        });
-        const cashAccountIds = cashAccounts.map(a => a.id);
-        const currentCashBalance = cashAccounts.reduce((sum, acc) => sum + Number(acc.balance || 0), 0);
+        // 1. CASH Accounts (post-reset live balance) & latest reset timestamp
+        const [computedAccounts, latestCashReset] = await Promise.all([
+            getComputedAccounts(shopId),
+            prisma.cashRegisterResetAccount.findFirst({
+                where: { shopId, accountType: "CASH" },
+                orderBy: { createdAt: "desc" },
+                select: { createdAt: true }
+            })
+        ]);
+
+        const cashAccounts = computedAccounts.filter((a: any) => a.type === "CASH");
+        const cashAccountIds = cashAccounts.map((a: any) => a.id);
+        const currentCashBalance = cashAccounts.reduce((sum: number, acc: any) => sum + Number(acc.balance || 0), 0);
+        const latestResetAt = latestCashReset?.createdAt ? new Date(latestCashReset.createdAt) : null;
 
         // Kasa işlem filtresi:
         // financeAccountId bu hesaplardan biri olan veya type: "CASH" olan hesaplara bağlı veya paymentMethod === "CASH"
@@ -305,9 +314,16 @@ export async function getCashBalanceMonthlyDetails(params?: { year?: number; mon
             ]
         };
 
-        // 2. Son 20 Kasa Kaydı
+        // 2. Son 20 Kasa Kaydı (Güncel ayda sadece son kapanış sonrası aktif hareketler, geçmiş ayda o ayın hareketleri)
+        const txDateFilter = isCurrentMonth
+            ? (latestResetAt ? { gt: latestResetAt } : { gte: monthStart })
+            : { gte: monthStart, lte: monthEnd };
+
         const last20Transactions = await prisma.transaction.findMany({
-            where: cashCondition,
+            where: {
+                ...cashCondition,
+                createdAt: txDateFilter,
+            },
             include: {
                 customer: { select: { id: true, name: true, phone: true } },
                 supplier: { select: { id: true, name: true, phone: true } },
@@ -336,12 +352,19 @@ export async function getCashBalanceMonthlyDetails(params?: { year?: number; mon
         });
 
         // 3. Seçili Ayın Başından Beri Kasaya Giren ve Çıkan Para
+        // Güncel ayda son kapanıştan sonraki hareketleri göster (kapanış öncesi arşivlenenler hariç)
+        const inflowOutflowStart = isCurrentMonth && latestResetAt && latestResetAt > monthStart
+            ? latestResetAt
+            : monthStart;
+
         const [monthInflowAgg, monthOutflowAgg] = await Promise.all([
             prisma.transaction.aggregate({
                 where: {
                     ...cashCondition,
                     type: "INCOME",
-                    createdAt: { gte: monthStart, lte: monthEnd }
+                    createdAt: isCurrentMonth && latestResetAt && latestResetAt >= monthStart
+                        ? { gt: inflowOutflowStart, lte: monthEnd }
+                        : { gte: monthStart, lte: monthEnd }
                 },
                 _sum: { amount: true },
                 _count: { _all: true }
@@ -350,7 +373,9 @@ export async function getCashBalanceMonthlyDetails(params?: { year?: number; mon
                 where: {
                     ...cashCondition,
                     type: "EXPENSE",
-                    createdAt: { gte: monthStart, lte: monthEnd }
+                    createdAt: isCurrentMonth && latestResetAt && latestResetAt >= monthStart
+                        ? { gt: inflowOutflowStart, lte: monthEnd }
+                        : { gte: monthStart, lte: monthEnd }
                 },
                 _sum: { amount: true },
                 _count: { _all: true }
@@ -362,14 +387,14 @@ export async function getCashBalanceMonthlyDetails(params?: { year?: number; mon
         const monthInflowCount = monthInflowAgg._count._all;
         const monthOutflowCount = monthOutflowAgg._count._all;
 
-        // 4. Ay Başındaki Kasa Bakiyesi Hesabı:
-        // Ay başındaki bakiye = Güncel Bakiye - (monthStart'tan günümüze kadar girenler) + (monthStart'tan günümüze kadar çıkanlar)
+        // 4. Ay Başındaki Kasa Bakiyesi Hesabı (Kapanış sonrası 0'dan başlar):
+        const effectivePostStart = latestResetAt && latestResetAt > monthStart ? latestResetAt : monthStart;
         const [postStartInflowAgg, postStartOutflowAgg] = await Promise.all([
             prisma.transaction.aggregate({
                 where: {
                     ...cashCondition,
                     type: "INCOME",
-                    createdAt: { gte: monthStart }
+                    createdAt: latestResetAt && latestResetAt >= monthStart ? { gt: effectivePostStart } : { gte: effectivePostStart }
                 },
                 _sum: { amount: true }
             }),
@@ -377,7 +402,7 @@ export async function getCashBalanceMonthlyDetails(params?: { year?: number; mon
                 where: {
                     ...cashCondition,
                     type: "EXPENSE",
-                    createdAt: { gte: monthStart }
+                    createdAt: latestResetAt && latestResetAt >= monthStart ? { gt: effectivePostStart } : { gte: effectivePostStart }
                 },
                 _sum: { amount: true }
             })
@@ -385,7 +410,7 @@ export async function getCashBalanceMonthlyDetails(params?: { year?: number; mon
 
         const postInflows = Number(postStartInflowAgg._sum.amount || 0);
         const postOutflows = Number(postStartOutflowAgg._sum.amount || 0);
-        const openingBalance = currentCashBalance - postInflows + postOutflows;
+        const openingBalance = Math.round((currentCashBalance - postInflows + postOutflows) * 100) / 100;
 
         // 5. Son 20 Kaydın Giriş ve Çıkış Ayrımları & Toplamları
         const last20Inflows = last20Transactions.filter(t => t.type === "INCOME");

@@ -1207,17 +1207,50 @@ export async function getMonthClosurePreview(year: number, month: number) {
   }
 }
 
-export async function deleteCashRegisterReset(resetId: string) {
+export async function deleteCashRegisterReset(
+  resetId: string,
+  mode: "CARRY_OVER" | "DELETE_ONLY" = "CARRY_OVER"
+) {
   try {
     const shopId = await getShopId();
     if (!shopId) return { success: false, error: "Dükkan bilgisi bulunamadı." };
 
-    await prisma.cashRegisterReset.delete({
-      where: { id: resetId, shopId }
+    const existing = await prisma.cashRegisterReset.findFirst({
+      where: { id: resetId, shopId },
+      select: { id: true, title: true }
     });
+    if (!existing) return { success: false, error: "Kasa kapanış kaydı bulunamadı." };
+
+    if (mode === "DELETE_ONLY") {
+      // Kapanışı arşiv listesinden tamamen kaldır ama kesim noktasını koru (bu aya bakiye aktarılmasın)
+      await prisma.cashRegisterReset.update({
+        where: { id: resetId, shopId },
+        data: { periodType: "PURGED" }
+      });
+    } else {
+      // Kapanışı iptal et / sil ve dönem bakiyesini bu aya aktar
+      await prisma.cashRegisterReset.delete({
+        where: { id: resetId, shopId }
+      });
+
+      const computedAccounts = await getComputedAccounts(shopId, { includeInactive: true });
+      await Promise.all(
+        computedAccounts.map((acc) =>
+          prisma.financeAccount.update({
+            where: { id: acc.id },
+            data: {
+              balance: acc.balance,
+              availableBalance: acc.availableBalance
+            }
+          })
+        )
+      );
+    }
 
     revalidatePath("/satis/kasa");
-    return { success: true };
+    revalidatePath("/");
+    revalidatePath("/finans");
+    return { success: true, mode };
   } catch (error) {
     console.error("deleteCashRegisterReset error:", error);
     return { success: false, error: "Kasa kapanış kaydı silinemedi." };
@@ -1232,7 +1265,7 @@ export async function getCashRegisterResetReport(options: {
 } = {}) {
   try {
     const shopId = await getShopId();
-    if (!shopId) return { resets: [], accounts: [] };
+    if (!shopId) return { resets: [], accounts: [], cumulative: { totalArchivedBalance: 0, totalIncome: 0, totalExpense: 0, netPocket: 0 } };
 
     let createdAtFilter: any = undefined;
 
@@ -1249,18 +1282,17 @@ export async function getCashRegisterResetReport(options: {
       start.setDate(start.getDate() - 7);
       createdAtFilter = { gte: start };
     } else if (options.period === "MONTH") {
-      // Current calendar month (from 1st of current month)
       const start = new Date();
       start.setDate(1);
       start.setHours(0, 0, 0, 0);
       createdAtFilter = { gte: start };
     }
-    // If period is "ALL" or undefined, createdAtFilter is undefined (shows all historical resets!)
 
-    const [resets, accounts] = await Promise.all([
+    const [resets, accounts, rates] = await Promise.all([
       prisma.cashRegisterReset.findMany({
         where: {
           shopId,
+          periodType: { not: "PURGED" },
           ...(createdAtFilter ? { createdAt: createdAtFilter } : {}),
           ...(options.accountId ? { accounts: { some: { accountId: options.accountId } } } : {})
         },
@@ -1278,13 +1310,89 @@ export async function getCashRegisterResetReport(options: {
         where: { shopId, isActive: true },
         select: { id: true, name: true, type: true, currency: true },
         orderBy: { createdAt: "asc" }
-      })
+      }),
+      getExchangeRates(shopId)
     ]);
 
-    return { resets: serializePrisma(resets), accounts: serializePrisma(accounts) };
+    // Her kapanış dönemi için kesin gelir, gider ve net özetini hesapla
+    const monthNames = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+    const enrichedResets = await Promise.all(
+      resets.map(async (reset) => {
+        const refDate = new Date(reset.createdAt);
+        const year = refDate.getFullYear();
+        const month = refDate.getMonth(); // 0-indexed
+        const monthKey = `${year}-${String(month + 1).padStart(2, "0")}`;
+        const monthLabel = `${monthNames[month]} ${year}`;
+        const periodStart = new Date(year, month, 1, 0, 0, 0, 0);
+        const periodEnd = new Date(year, month + 1, 0, 23, 59, 59, 999);
+
+        const [txs, salesAgg] = await Promise.all([
+          prisma.transaction.findMany({
+            where: {
+              shopId,
+              createdAt: { gte: periodStart, lte: periodEnd },
+              ...(options.accountId ? { financeAccountId: options.accountId } : {})
+            },
+            select: { type: true, amount: true, currency: true, paymentMethod: true }
+          }),
+          prisma.sale.aggregate({
+            where: { shopId, createdAt: { gte: periodStart, lte: periodEnd } },
+            _sum: { finalAmount: true },
+            _count: { _all: true }
+          })
+        ]);
+
+        let totalIncome = 0;
+        let totalExpense = 0;
+        for (const t of txs) {
+          if (t.paymentMethod === "DEBT") continue;
+          const tryAmt = convertTransactionAmount(Number(t.amount || 0), toSupportedCurrency(t.currency), rates).TRY;
+          if (t.type === "INCOME") totalIncome += tryAmt;
+          else if (t.type === "EXPENSE") totalExpense += tryAmt;
+        }
+
+        totalIncome = Math.round(totalIncome * 100) / 100;
+        totalExpense = Math.round(totalExpense * 100) / 100;
+
+        return {
+          ...reset,
+          summary: {
+            monthKey,
+            monthLabel,
+            totalIncome,
+            totalExpense,
+            netMovement: Math.round((totalIncome - totalExpense) * 100) / 100,
+            salesVolume: Number(salesAgg._sum.finalAmount || 0),
+            salesCount: salesAgg._count._all,
+            txCount: txs.length
+          }
+        };
+      })
+    );
+
+    const cumulative = enrichedResets.reduce(
+      (acc, r) => ({
+        totalArchivedBalance: acc.totalArchivedBalance + Number(r.totalBalance || 0),
+        totalIncome: acc.totalIncome + Number(r.summary?.totalIncome || 0),
+        totalExpense: acc.totalExpense + Number(r.summary?.totalExpense || 0),
+        netPocket: acc.netPocket + Number(r.summary?.netMovement || 0),
+      }),
+      { totalArchivedBalance: 0, totalIncome: 0, totalExpense: 0, netPocket: 0 }
+    );
+
+    return {
+      resets: serializePrisma(enrichedResets),
+      accounts: serializePrisma(accounts),
+      cumulative: {
+        totalArchivedBalance: Math.round(cumulative.totalArchivedBalance * 100) / 100,
+        totalIncome: Math.round(cumulative.totalIncome * 100) / 100,
+        totalExpense: Math.round(cumulative.totalExpense * 100) / 100,
+        netPocket: Math.round(cumulative.netPocket * 100) / 100,
+      }
+    };
   } catch (error) {
     console.error("getCashRegisterResetReport error:", error);
-    return { resets: [], accounts: [] };
+    return { resets: [], accounts: [], cumulative: { totalArchivedBalance: 0, totalIncome: 0, totalExpense: 0, netPocket: 0 } };
   }
 }
 
