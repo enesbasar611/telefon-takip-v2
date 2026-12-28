@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 export function TransactionListStream({ initialSearch = "", accountId }: { initialSearch?: string; accountId?: string }) {
     const [search, setSearch] = useState(initialSearch);
     const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
+    const [dateFilter, setDateFilter] = useState<string>("THIS_MONTH");
 
     useEffect(() => {
         const timeoutId = window.setTimeout(() => {
@@ -18,9 +19,27 @@ export function TransactionListStream({ initialSearch = "", accountId }: { initi
         return () => window.clearTimeout(timeoutId);
     }, [search]);
 
+    const serverMonthKey = (() => {
+        if (debouncedSearch.length > 0) return undefined;
+        if (dateFilter === "THIS_MONTH") {
+            const now = new Date();
+            return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+        }
+        if (dateFilter.startsWith("MONTH_")) {
+            return dateFilter.replace("MONTH_", "");
+        }
+        return undefined;
+    })();
+
     const { data: transactions, isPending } = useQuery({
-        queryKey: ["finance-transactions", 1, debouncedSearch, accountId],
-        queryFn: () => getTransactions({ page: 1, pageSize: 50, search: debouncedSearch, accountId }),
+        queryKey: ["finance-transactions", 1, debouncedSearch, accountId, serverMonthKey],
+        queryFn: () => getTransactions({
+            page: 1,
+            pageSize: debouncedSearch.length > 0 || dateFilter === "ALL" ? 250 : 200,
+            search: debouncedSearch,
+            accountId,
+            monthKey: serverMonthKey,
+        }),
         placeholderData: keepPreviousData,
         staleTime: 1000 * 60 * 5, // 5 minutes
     });
@@ -41,6 +60,8 @@ export function TransactionListStream({ initialSearch = "", accountId }: { initi
             transactions={transactions ?? []}
             search={search}
             onSearchChange={setSearch}
+            dateFilter={dateFilter}
+            onDateFilterChange={setDateFilter}
         />
     );
 }

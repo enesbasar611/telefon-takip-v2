@@ -70,15 +70,18 @@ export async function getDashboardStats() {
     const prevMonthStart = startOfMonth(new Date(new Date().setMonth(new Date().getMonth() - 1)));
     const prevMonthEnd = endOfMonth(new Date(new Date().setMonth(new Date().getMonth() - 1)));
 
-    const [activeServices, dailySales, products, customers, completedServicesThisMonth, thisMonthSales, prevMonthSales] = await Promise.all([
+    const [activeServices, dailySales, products, customers, completedServicesThisMonth, completedServicesPrevMonth, newCustomersThisMonth, newCustomersPrevMonth, thisMonthSales, prevMonthSales] = await Promise.all([
       prisma.serviceTicket.count({ where: { shopId, status: { notIn: ['DELIVERED', 'CANCELLED'] } } }),
       prisma.sale.aggregate({
         where: { shopId, createdAt: { gte: todayStart, lte: todayEnd } },
         _sum: { finalAmount: true }
       }),
-      prisma.product.findMany({ where: { shopId } }),
+      prisma.product.findMany({ where: { shopId }, select: { stock: true, criticalStock: true, buyPrice: true, sellPrice: true } }),
       prisma.customer.count({ where: { shopId } }),
       prisma.serviceTicket.count({ where: { shopId, status: 'DELIVERED', updatedAt: { gte: monthStart } } }),
+      prisma.serviceTicket.count({ where: { shopId, status: 'DELIVERED', updatedAt: { gte: prevMonthStart, lte: prevMonthEnd } } }),
+      prisma.customer.count({ where: { shopId, createdAt: { gte: monthStart } } }),
+      prisma.customer.count({ where: { shopId, createdAt: { gte: prevMonthStart, lte: prevMonthEnd } } }),
       prisma.sale.aggregate({
         where: { shopId, createdAt: { gte: monthStart, lte: endOfDay(new Date()) } },
         _sum: { finalAmount: true }
@@ -90,6 +93,8 @@ export async function getDashboardStats() {
     ]);
 
     const criticalStockCount = products.filter(p => p.stock <= p.criticalStock).length;
+    const totalStockUnits = products.reduce((sum, p) => sum + Math.max(0, Number(p.stock || 0)), 0);
+    const totalStockValue = products.reduce((sum, p) => sum + Math.max(0, Number(p.stock || 0)) * Number(p.buyPrice || 0), 0);
 
     const currentSales = Number(thisMonthSales._sum.finalAmount || 0);
     const prevSales = Number(prevMonthSales._sum.finalAmount || 0);
@@ -104,10 +109,17 @@ export async function getDashboardStats() {
       activeServices,
       dailyRevenue: Number(dailySales._sum.finalAmount || 0),
       criticalStockCount,
+      totalProducts: products.length,
+      totalStockUnits,
+      totalStockValue: Math.round(totalStockValue * 100) / 100,
       totalCustomers: customers,
+      newCustomersThisMonth,
+      newCustomersPrevMonth,
       completedServicesThisMonth,
+      completedServicesPrevMonth,
       revenueGrowth: Math.round(revenueGrowth),
-      currentMonthRevenue: currentSales
+      currentMonthRevenue: currentSales,
+      prevMonthRevenue: prevSales,
     });
   } catch (error) {
     return serializePrisma({ activeServices: 0, dailyRevenue: 0, criticalStockCount: 0, totalCustomers: 0, completedServicesThisMonth: 0, revenueGrowth: 0, currentMonthRevenue: 0 });

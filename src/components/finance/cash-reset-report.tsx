@@ -65,6 +65,8 @@ export function CashResetReport() {
         totalIncome: 0,
         totalExpense: 0,
         netPocket: 0,
+        totalSalesVolume: 0,
+        totalSalesProfit: 0,
     };
 
     const filteredResets = useMemo(() => {
@@ -189,10 +191,10 @@ export function CashResetReport() {
             </div>
 
             {/* Geçmiş Aylar Kümülatif Özet Şeridi (Cebimizdeki Kuruşuna Kadar) */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                 <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/5 px-3 py-2">
                     <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-indigo-500">
-                        <span>Arşivlenen (Cebe Kalan)</span>
+                        <span>Arşivlenen (Kasa)</span>
                         <Wallet className="h-3 w-3" />
                     </div>
                     <p className="text-sm sm:text-base font-black text-foreground tabular-nums mt-0.5">
@@ -200,9 +202,29 @@ export function CashResetReport() {
                     </p>
                 </div>
 
+                <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 px-3 py-2">
+                    <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-blue-500">
+                        <span>Net Satış (Ciro)</span>
+                        <TrendingUp className="h-3 w-3" />
+                    </div>
+                    <p className="text-sm sm:text-base font-black text-blue-600 dark:text-blue-400 tabular-nums mt-0.5">
+                        {formatMoney(Number(cumulative.totalSalesVolume || 0))}
+                    </p>
+                </div>
+
+                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2">
+                    <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                        <span>Net Satış Kârı</span>
+                        <TrendingUp className="h-3 w-3" />
+                    </div>
+                    <p className="text-sm sm:text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
+                        +{formatMoney(Number(cumulative.totalSalesProfit || 0))}
+                    </p>
+                </div>
+
                 <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
                     <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-emerald-500">
-                        <span>Geçmiş Toplam Gelir</span>
+                        <span>Toplam Gelir</span>
                         <TrendingUp className="h-3 w-3" />
                     </div>
                     <p className="text-sm sm:text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
@@ -212,7 +234,7 @@ export function CashResetReport() {
 
                 <div className="rounded-xl border border-rose-500/20 bg-rose-500/5 px-3 py-2">
                     <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-rose-500">
-                        <span>Geçmiş Toplam Gider</span>
+                        <span>Toplam Gider</span>
                         <TrendingDown className="h-3 w-3" />
                     </div>
                     <p className="text-sm sm:text-base font-black text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">
@@ -374,6 +396,27 @@ export function CashResetReport() {
                                                 </span>
                                             </div>
                                             <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/50 group-hover:text-indigo-500 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
+                                        </div>
+
+                                        <div className="pt-1.5 border-t border-border/40 grid grid-cols-3 gap-1 w-full text-[10px]">
+                                            <div className="min-w-0">
+                                                <span className="text-[8px] uppercase text-muted-foreground block">Ciro</span>
+                                                <span className="font-bold text-blue-600 dark:text-blue-400 tabular-nums truncate block">
+                                                    {formatMoney(Number(reset.summary?.salesVolume || 0))}
+                                                </span>
+                                            </div>
+                                            <div className="min-w-0">
+                                                <span className="text-[8px] uppercase text-muted-foreground block">Kâr</span>
+                                                <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums truncate block">
+                                                    +{formatMoney(Number(reset.summary?.salesProfit || 0))}
+                                                </span>
+                                            </div>
+                                            <div className="min-w-0">
+                                                <span className="text-[8px] uppercase text-muted-foreground block">Gider</span>
+                                                <span className="font-bold text-rose-600 dark:text-rose-400 tabular-nums truncate block">
+                                                    -{formatMoney(Number(reset.summary?.totalExpense || 0))}
+                                                </span>
+                                            </div>
                                         </div>
                                     </button>
                                 </CashResetDetailModal>

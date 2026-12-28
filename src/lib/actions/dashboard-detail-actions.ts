@@ -6,6 +6,91 @@ import { startOfDay, endOfDay, startOfMonth, endOfMonth, format } from "date-fns
 import { tr } from "date-fns/locale";
 import { getShopId } from "@/lib/auth";
 import { getComputedAccounts } from "@/lib/actions/finance-actions";
+import { getExchangeRates } from "@/lib/actions/currency-actions";
+import { convertTransactionAmount, isTransactionCurrency } from "@/lib/finance/transaction-currency";
+import { calculateServiceProfitAnalytics } from "@/lib/service/service-profit-analytics";
+
+const NON_COST_SALE_KEYWORDS = [
+    "servis",
+    "tamir",
+    "yazılım",
+    "yazilim",
+    "işçilik",
+    "iscilik",
+    "hizmet",
+    "service",
+    "repair",
+    "software",
+    "cihaz kârı",
+    "cihaz kari",
+];
+
+function resolveSaleProductCost(product?: {
+    name?: string | null;
+    buyPrice?: unknown;
+    category?: { name?: string | null } | null;
+} | null): number {
+    if (!product) return 0;
+    const catName = (product.category?.name || "").toLocaleLowerCase("tr-TR");
+    const prodName = (product.name || "").toLocaleLowerCase("tr-TR");
+    const isNonInventoryCost = NON_COST_SALE_KEYWORDS.some(
+        (kw) => catName.includes(kw) || prodName.includes(kw)
+    );
+    if (isNonInventoryCost) return 0;
+    return Number(product.buyPrice || 0);
+}
+
+function calculateMonthSalesProfit(
+    sales: Array<{
+        finalAmount: unknown;
+        transaction?: { amount: unknown; currency: string | null } | null;
+        items: Array<{
+            quantity: number;
+            unitPrice: unknown;
+            product?: {
+                name?: string | null;
+                buyPrice?: unknown;
+                category?: { name?: string | null } | null;
+            } | null;
+        }>;
+    }>,
+    rates: Awaited<ReturnType<typeof getExchangeRates>>
+): number {
+    let totalProfit = 0;
+
+    for (const sale of sales) {
+        const tx = sale.transaction;
+        const txCurrency = tx && isTransactionCurrency(tx.currency) ? tx.currency : "TRY";
+        const realizedRevenue = tx
+            ? convertTransactionAmount(Number(tx.amount || 0), txCurrency, rates).TRY
+            : Number(sale.finalAmount || 0);
+
+        if (realizedRevenue <= 0) continue;
+
+        if (sale.items.length === 0) {
+            totalProfit += Math.max(0, realizedRevenue);
+            continue;
+        }
+
+        const grossItemsTotal = sale.items.reduce(
+            (sum, item) => sum + Number(item.unitPrice || 0) * item.quantity,
+            0
+        );
+
+        for (const item of sale.items) {
+            const itemGross = Number(item.unitPrice || 0) * item.quantity;
+            const itemRevenue =
+                grossItemsTotal > 0
+                    ? realizedRevenue * (itemGross / grossItemsTotal)
+                    : realizedRevenue / sale.items.length;
+            const unitCost = resolveSaleProductCost(item.product);
+            const itemCost = unitCost * item.quantity;
+            totalProfit += Math.max(0, itemRevenue - itemCost);
+        }
+    }
+
+    return Math.round(totalProfit * 100) / 100;
+}
 
 export async function getDebtDetails() {
     try {
@@ -418,6 +503,52 @@ export async function getCashBalanceMonthlyDetails(params?: { year?: number; mon
         const last20InflowTotal = last20Inflows.reduce((sum, t) => sum + Number(t.amount || 0), 0);
         const last20OutflowTotal = last20Outflows.reduce((sum, t) => sum + Number(t.amount || 0), 0);
 
+        // 6. Seçili Ayın Net Kârı (Satış Kârı + Teslim Edilen Servis Kârı)
+        const [monthSalesForProfit, monthDeliveredServices, rates] = await Promise.all([
+            prisma.sale.findMany({
+                where: {
+                    shopId,
+                    createdAt: { gte: monthStart, lte: monthEnd },
+                    finalAmount: { gt: 0 },
+                },
+                select: {
+                    finalAmount: true,
+                    transaction: { select: { amount: true, currency: true } },
+                    items: {
+                        select: {
+                            quantity: true,
+                            unitPrice: true,
+                            product: {
+                                select: {
+                                    name: true,
+                                    buyPrice: true,
+                                    category: { select: { name: true } },
+                                },
+                            },
+                        },
+                    },
+                },
+            }),
+            prisma.serviceTicket.findMany({
+                where: {
+                    shopId,
+                    status: "DELIVERED",
+                    deliveredAt: { gte: monthStart, lte: monthEnd },
+                },
+                select: {
+                    estimatedCost: true,
+                    actualCost: true,
+                    overhead: true,
+                    usedParts: { select: { quantity: true, unitPrice: true, costPrice: true } },
+                },
+            }),
+            getExchangeRates(shopId),
+        ]);
+
+        const monthSalesProfit = calculateMonthSalesProfit(monthSalesForProfit, rates);
+        const monthServiceProfit = calculateServiceProfitAnalytics(monthDeliveredServices).netProfit;
+        const monthNetProfit = Math.round((monthSalesProfit + monthServiceProfit) * 100) / 100;
+
         return serializePrisma({
             year,
             month,
@@ -429,6 +560,9 @@ export async function getCashBalanceMonthlyDetails(params?: { year?: number; mon
             monthInflowCount,
             monthOutflowCount,
             netMonthCashflow: monthInflow - monthOutflow,
+            monthNetProfit,
+            monthSalesProfit,
+            monthServiceProfit,
             cashAccounts,
             last20Transactions,
             last20Inflows,

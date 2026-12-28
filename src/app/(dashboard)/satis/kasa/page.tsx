@@ -25,6 +25,9 @@ export default async function KasaRaporuPage({
     const queryClient = new QueryClient();
     const initialSearch = searchParams?.search?.trim() || "";
     const accountId = searchParams?.accountId;
+    const now = new Date();
+    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const initialMonthKey = initialSearch ? undefined : currentMonthKey;
 
     // Parallel prefetching
     await Promise.all([
@@ -33,8 +36,8 @@ export default async function KasaRaporuPage({
             queryFn: getDailySummary
         }),
         queryClient.prefetchQuery({
-            queryKey: ["finance-transactions", 1, initialSearch, accountId],
-            queryFn: () => getTransactions({ page: 1, pageSize: 50, search: initialSearch, accountId })
+            queryKey: ["finance-transactions", 1, initialSearch, accountId, initialMonthKey],
+            queryFn: () => getTransactions({ page: 1, pageSize: 200, search: initialSearch, accountId, monthKey: initialMonthKey })
         }),
         queryClient.prefetchQuery({
             queryKey: ["daily-session"],

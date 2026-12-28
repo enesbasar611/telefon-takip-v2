@@ -61,7 +61,8 @@ import {
     startTrackingDebt,
     deleteCustomerPayment,
     updateCustomerPayment,
-    updateDebt
+    updateDebt,
+    deleteVeresiyeCustomers
 } from "@/lib/actions/debt-actions";
 import { getAccounts } from "@/lib/actions/finance-actions";
 import { getExchangeRates } from "@/lib/actions/currency-actions";
@@ -108,6 +109,7 @@ import { AddReturnModal } from "@/components/stock/add-return-modal";
 import { DebtReceiptModal } from "./debt-receipt-modal";
 import { RefundBalanceModal } from "./veresiye/refund-balance-modal";
 import { ReconciliationModal } from "./veresiye/reconciliation-modal";
+import { VeresiyeDeleteModal, type VeresiyeDeleteCustomerItem } from "./veresiye/veresiye-delete-modal";
 import { WHATSAPP_TEMPLATES, replacePlaceholders, formatWhatsAppLink } from "@/lib/utils/notifications";
 import { buildReturnWhatsAppSummaryMessage } from "@/lib/returns/return-whatsapp-message";
 import {
@@ -338,6 +340,8 @@ export function VeresiyeClient({
     const [bulkWhatsAppModalOpen, setBulkWhatsAppModalOpen] = useState(false);
     const [bulkCustomersToSend, setBulkCustomersToSend] = useState<any[]>([]);
     const [showMobileAnalysis, setShowMobileAnalysis] = useState(false);
+    const [deleteModalCustomers, setDeleteModalCustomers] = useState<VeresiyeDeleteCustomerItem[]>([]);
+    const [isDeletingCustomers, setIsDeletingCustomers] = useState(false);
 
     const filteredAccountsCount = (type: string) => accounts.filter((acc: any) => acc.type === type).length;
 
@@ -1712,13 +1716,28 @@ export function VeresiyeClient({
                 actions={
                     <div className="flex items-center gap-2 sm:gap-2.5 flex-nowrap shrink-0">
                         {selectedCustomerIds.length > 0 && (
-                            <Button
-                                onClick={handleBulkWhatsAppReminders}
-                                className="h-9 shrink-0 px-3.5 sm:px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 shadow-sm gap-1.5 text-xs font-bold uppercase tracking-wider text-white transition-all animate-in zoom-in-95 whitespace-nowrap select-none active:scale-95"
-                            >
-                                <MessageCircle className="w-3.5 h-3.5" />
-                                <span>{selectedCustomerIds.length} Kişiye Hatırlat</span>
-                            </Button>
+                            <>
+                                <Button
+                                    onClick={handleBulkWhatsAppReminders}
+                                    className="h-9 shrink-0 px-3.5 sm:px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 shadow-sm gap-1.5 text-xs font-bold uppercase tracking-wider text-white transition-all animate-in zoom-in-95 whitespace-nowrap select-none active:scale-95"
+                                >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                    <span>{selectedCustomerIds.length} Kişiye Hatırlat</span>
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="destructive"
+                                    onClick={() => {
+                                        const selected = aggregatedData.filter((c) => selectedCustomerIds.includes(c.customerId));
+                                        if (selected.length === 0) return;
+                                        setDeleteModalCustomers(selected);
+                                    }}
+                                    className="h-9 shrink-0 px-3.5 sm:px-4 rounded-xl shadow-sm gap-1.5 text-xs font-bold uppercase tracking-wider transition-all animate-in zoom-in-95 whitespace-nowrap select-none active:scale-95"
+                                >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Seçilenleri Sil ({selectedCustomerIds.length})</span>
+                                </Button>
+                            </>
                         )}
                         <div className="shrink-0">
                             <AddDebtModal rates={rates}>
@@ -1831,6 +1850,9 @@ export function VeresiyeClient({
                                                     rates={rates}
                                                     defaultCurrency={defaultCurrency}
                                                     isSelected={selectedCustomerIds.includes(item.customerId)}
+                                                    onDelete={(customerItem) => {
+                                                        setDeleteModalCustomers([customerItem]);
+                                                    }}
                                                     onSelect={(id) => {
                                                         setSelectedCustomerIds(prev =>
                                                             prev.includes(id)
@@ -3566,6 +3588,52 @@ export function VeresiyeClient({
                     </div>
                 </DialogContent>
             </Dialog>
+
+            <VeresiyeDeleteModal
+                open={deleteModalCustomers.length > 0}
+                onOpenChange={(open) => {
+                    if (!open && !isDeletingCustomers) setDeleteModalCustomers([]);
+                }}
+                customers={deleteModalCustomers}
+                accounts={accounts}
+                usdRate={usdRate}
+                isPending={isDeletingCustomers}
+                onConfirm={async (payload) => {
+                    setIsDeletingCustomers(true);
+                    try {
+                        const res = await deleteVeresiyeCustomers({
+                            ...payload,
+                            usdRate,
+                        });
+                        if (res.success) {
+                            const credited = "creditAmountTRY" in res ? Number(res.creditAmountTRY || 0) : 0;
+                            toast.success(
+                                `${payload.customerIds.length} müşteri veresiyeden silindi` +
+                                (credited > 0
+                                    ? ` (₺${credited.toLocaleString("tr-TR")} kasaya aktarıldı).`
+                                    : ".")
+                            );
+                            setSelectedCustomerIds((prev) =>
+                                prev.filter((id) => !payload.customerIds.includes(id))
+                            );
+                            setDeleteModalCustomers([]);
+                            queryClient.invalidateQueries({ queryKey: ["debts"] });
+                            queryClient.invalidateQueries({ queryKey: ["accounts"] });
+                            queryClient.invalidateQueries({ queryKey: ["finance-summary"] });
+                            queryClient.invalidateQueries({ queryKey: ["finance-transactions"] });
+                            queryClient.invalidateQueries({ queryKey: ["thisMonthCollected"] });
+                            queryClient.invalidateQueries({ queryKey: ["todayCollected"] });
+                            router.refresh();
+                        } else {
+                            toast.error(res.error || "Silme işlemi başarısız oldu.");
+                        }
+                    } catch {
+                        toast.error("Silme işlemi sırasında hata oluştu.");
+                    } finally {
+                        setIsDeletingCustomers(false);
+                    }
+                }}
+            />
 
         </div>
     );

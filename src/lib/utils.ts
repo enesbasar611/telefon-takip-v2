@@ -124,19 +124,20 @@ export function getProductCompatibility(product: any): string {
   return "";
 }
 
-function getSearchableProductTexts(product: any): string[] {
+function getSearchableProductTexts(product: any, options: { includeCodes?: boolean } = {}): string[] {
+  const { includeCodes = true } = options;
   const parts: string[] = [];
   if (!product) return parts;
 
   if (product.name) parts.push(String(product.name));
-  if (product.sku) parts.push(String(product.sku));
-  if (product.barcode) parts.push(String(product.barcode));
+  if (includeCodes && product.sku) parts.push(String(product.sku));
+  if (includeCodes && product.barcode) parts.push(String(product.barcode));
   if (product.description) parts.push(String(product.description));
   if (product.category?.name) parts.push(String(product.category.name));
 
   if (product.deviceInfo) {
-    if (product.deviceInfo.imei) parts.push(String(product.deviceInfo.imei));
-    if (product.deviceInfo.serialNumber) parts.push(String(product.deviceInfo.serialNumber));
+    if (includeCodes && product.deviceInfo.imei) parts.push(String(product.deviceInfo.imei));
+    if (includeCodes && product.deviceInfo.serialNumber) parts.push(String(product.deviceInfo.serialNumber));
     if (product.deviceInfo.color) parts.push(String(product.deviceInfo.color));
     if (product.deviceInfo.capacity) parts.push(String(product.deviceInfo.capacity));
   }
@@ -160,6 +161,39 @@ function getSearchableProductTexts(product: any): string[] {
   return parts;
 }
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchesCompactWithBoundary(compactText: string, compactQuery: string): boolean {
+  if (!compactQuery || compactQuery.length < 3) return false;
+  let idx = compactText.indexOf(compactQuery);
+  const endsWithDigit = /\d$/.test(compactQuery);
+  while (idx !== -1) {
+    const afterChar = compactText[idx + compactQuery.length] || "";
+    // Avoid matching "smart90" when searching "smart 9"
+    if (!endsWithDigit || !/\d/.test(afterChar)) {
+      return true;
+    }
+    idx = compactText.indexOf(compactQuery, idx + 1);
+  }
+  return false;
+}
+
+function matchesTokenInText(text: string, token: string): boolean {
+  if (!token) return true;
+  if (/^\d+$/.test(token)) {
+    // Pure numeric token (e.g. "9" or "13") must not match inside "3900" or "19"
+    const regex = new RegExp(`(?:^|[^0-9])${escapeRegExp(token)}(?:$|[^0-9])`);
+    return regex.test(text);
+  }
+  if (token.length === 1) {
+    const regex = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(token)}(?:$|[^a-z0-9])`);
+    return regex.test(text);
+  }
+  return text.includes(token);
+}
+
 /**
  * Matches a product against a user search query using Turkish normalization across
  * core product fields and JSON attributes (including compatible models).
@@ -168,18 +202,29 @@ export function matchesProductSearch(product: any, query?: string | null): boole
   const normQuery = normalizeSearchText(query);
   if (!normQuery) return true;
 
-  const normalizedParts = getSearchableProductTexts(product)
+  const allParts = getSearchableProductTexts(product, { includeCodes: true })
     .map((text) => normalizeSearchText(text))
     .filter(Boolean);
 
-  if (normalizedParts.some((part) => part.includes(normQuery))) {
+  if (allParts.some((part) => part.includes(normQuery))) {
     return true;
+  }
+
+  const compactQuery = normQuery.replace(/[\s\-_./]+/g, "");
+  const textParts = getSearchableProductTexts(product, { includeCodes: false })
+    .map((text) => normalizeSearchText(text))
+    .filter(Boolean);
+
+  if (compactQuery.length >= 3) {
+    if (textParts.some((part) => matchesCompactWithBoundary(part.replace(/[\s\-_./]+/g, ""), compactQuery))) {
+      return true;
+    }
   }
 
   const tokens = normQuery.split(/\s+/).filter(Boolean);
   if (tokens.length > 1) {
-    const combined = normalizedParts.join(" ");
-    return tokens.every((token) => combined.includes(token));
+    const combinedText = textParts.join(" ");
+    return tokens.every((token) => matchesTokenInText(combinedText, token));
   }
 
   return false;

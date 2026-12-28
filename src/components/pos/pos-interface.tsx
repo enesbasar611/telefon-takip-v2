@@ -247,11 +247,14 @@ export function POSInterface({ initialSaleId }: {
   const totalPages = Math.max(1, pageSize === "ALL" ? 1 : Math.ceil(filteredProducts.length / (pageSize as number)));
 
   const paginatedProducts = useMemo(() => {
+    if (debouncedSearchTerm.trim().length > 0) {
+      return filteredProducts.slice(0, 100);
+    }
     if (pageSize === "ALL") return filteredProducts;
     const size = pageSize as number;
     const start = (currentPage - 1) * size;
     return filteredProducts.slice(start, start + size);
-  }, [filteredProducts, currentPage, pageSize]);
+  }, [filteredProducts, currentPage, pageSize, debouncedSearchTerm]);
 
   // ?fullscreen=true paramını yakala ve state'i ayarla
   useEffect(() => {
@@ -780,7 +783,7 @@ export function POSInterface({ initialSaleId }: {
 
       {/* Product Selection Area (Left Pane) */}
       <div className={cn(
-        "lg:col-span-8 flex flex-col min-h-full lg:h-full min-h-0 bg-card/85 dark:bg-[#0c121d]/85 border border-border/40 rounded-2xl shadow-sm overflow-visible lg:overflow-hidden backdrop-blur-xl",
+        "lg:col-span-8 flex flex-col h-[calc(100dvh-5.25rem)] lg:h-full min-h-0 bg-card/85 dark:bg-[#0c121d]/85 border border-border/40 rounded-2xl shadow-sm overflow-hidden backdrop-blur-xl",
         mobileTab === "CART" && "hidden lg:flex"
       )}>
         {/* Mobile Top Segmented Tab Switcher */}
@@ -1239,7 +1242,7 @@ export function POSInterface({ initialSaleId }: {
           )}
         </div>
 
-        {/* Customer Account & Description - Mobilde kaldırıldı, sadece masaüstünde görünür */}
+        {/* Customer Account - Masaüstünde görünür, mobilde üst barda yer alır */}
         <div className="hidden lg:flex p-2 sm:p-2.5 border-b border-border/30 bg-muted/5 flex-col gap-2 shrink-0">
           <div className="flex items-center justify-between p-2 rounded-xl bg-background/80 border border-border/40 shadow-2xs">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1288,12 +1291,15 @@ export function POSInterface({ initialSaleId }: {
               </Button>
             </div>
           </div>
+        </div>
 
-          <Textarea 
-            placeholder="Satış notu veya açıklama (İsteğe bağlı)..." 
-            value={saleDescription} 
-            onChange={(e) => setSaleDescription(e.target.value)} 
-            className="text-xs min-h-[36px] max-h-[48px] bg-background/80 border-border/40 resize-none rounded-lg py-1 px-2.5 shadow-inner"
+        {/* Satış Notu / Açıklama - Mobil ve Masaüstünde Her Zaman Görünür */}
+        <div className="px-2.5 py-2 border-b border-border/30 bg-muted/5 shrink-0">
+          <Textarea
+            placeholder="Satış notu veya açıklama (İsteğe bağlı)..."
+            value={saleDescription}
+            onChange={(e) => setSaleDescription(e.target.value)}
+            className="text-xs min-h-[36px] max-h-[56px] bg-background/80 border-border/40 resize-none rounded-lg py-1.5 px-2.5 shadow-inner"
           />
         </div>
 

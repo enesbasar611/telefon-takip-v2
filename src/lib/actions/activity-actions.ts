@@ -33,6 +33,7 @@ export interface UnifiedOperation {
     transactionType: "INCOME" | "EXPENSE";
     isReturned?: boolean;
     originalAmount?: number;
+    profit?: number;
 }
 
 export interface HistoryCurrencyBucket {
@@ -44,6 +45,7 @@ export interface HistoryCurrencyBucket {
 export interface UnifiedHistorySummary {
     incomeByCurrency: HistoryCurrencyBucket;
     expenseByCurrency: HistoryCurrencyBucket;
+    totalProfit: number;
     count: number;
 }
 
@@ -58,9 +60,93 @@ function addCurrencyAmount(bucket: HistoryCurrencyBucket, currency: string | nul
     else bucket.TRY += amount;
 }
 
+const getProductCostTRY = (productName?: string | null, categoryName?: string | null, rawBuyPrice?: any): number => {
+    const numBuyPrice = rawBuyPrice ? Number(rawBuyPrice) : 0;
+    if (numBuyPrice <= 0) return 0;
+    const lowerName = (productName || "").trim().toLowerCase();
+    const lowerCat = (categoryName || "").trim().toLowerCase();
+    if (
+        lowerName.includes("yazılım") ||
+        lowerName.includes("yazilim") ||
+        lowerName.includes("repair") ||
+        lowerName.includes("cihaz kârı") ||
+        lowerName.includes("cihaz kari") ||
+        lowerName.includes("işçilik") ||
+        lowerName.includes("iscilik") ||
+        lowerName.includes("servis") ||
+        lowerName.includes("hizmet") ||
+        lowerCat.includes("hizmet") ||
+        lowerCat.includes("servis")
+    ) {
+        return 0;
+    }
+    return numBuyPrice;
+};
+
+function computeSaleProfitTRY(
+    sale: {
+        finalAmount?: any;
+        transaction?: { amount?: any; currency?: string | null } | null;
+        items?: {
+            quantity?: any;
+            unitPrice?: any;
+            product?: {
+                name?: string | null;
+                buyPrice?: any;
+                category?: { name?: string | null } | null;
+            } | null;
+        }[];
+    } | null | undefined,
+    rates: { usd: number; eur: number }
+): number {
+    if (!sale || !sale.items || sale.items.length === 0) return 0;
+    const saleCurrency: TransactionCurrency =
+        sale.transaction?.currency === "USD" || sale.transaction?.currency === "EUR"
+            ? sale.transaction.currency
+            : "TRY";
+    const revenue = convertTransactionAmount(
+        Number(sale.transaction?.amount ?? sale.finalAmount ?? 0),
+        saleCurrency,
+        rates
+    ).TRY;
+    if (revenue <= 0) return 0;
+
+    const rawItemsSum = sale.items.reduce((sum, item) => {
+        const up = convertTransactionAmount(Number(item.unitPrice || 0), saleCurrency, rates).TRY;
+        return sum + up * Number(item.quantity || 1);
+    }, 0);
+
+    const isPlaceholderPricing = rawItemsSum > 0 && revenue > 0 && rawItemsSum < revenue * 0.5;
+    let saleProfit = 0;
+
+    for (const item of sale.items) {
+        const productName = item.product?.name || "Bilinmeyen Ürün";
+        const categoryName = item.product?.category?.name || "Kategorisiz";
+        const quantity = Number(item.quantity || 1);
+
+        let itemRevenue = 0;
+        if (isPlaceholderPricing) {
+            const itemShare = rawItemsSum > 0 ? ((Number(item.unitPrice || 0) * quantity) / rawItemsSum) : (1 / sale.items.length);
+            itemRevenue = revenue * itemShare;
+        } else if (rawItemsSum > 0 && Math.abs(rawItemsSum - revenue) > 0.01) {
+            const rawItemTotal = convertTransactionAmount(Number(item.unitPrice || 0), saleCurrency, rates).TRY * quantity;
+            itemRevenue = (rawItemTotal / rawItemsSum) * revenue;
+        } else {
+            itemRevenue = convertTransactionAmount(Number(item.unitPrice || 0), saleCurrency, rates).TRY * quantity;
+        }
+
+        const unitCost = getProductCostTRY(productName, categoryName, item.product?.buyPrice);
+        const itemCost = unitCost * quantity;
+        saleProfit += Math.max(0, itemRevenue - itemCost);
+    }
+
+    return saleProfit;
+}
+
 function summarizeOperations(operations: UnifiedOperation[], totalCount?: number): UnifiedHistorySummary {
     const incomeByCurrency = createEmptyCurrencyBucket();
     const expenseByCurrency = createEmptyCurrencyBucket();
+    let totalProfit = 0;
 
     for (const op of operations) {
         if (op.isReturned || op.status === "İADE EDİLDİ" || (op.amount === 0 && (op.type === "SALE" || !!op.saleId))) {
@@ -69,11 +155,15 @@ function summarizeOperations(operations: UnifiedOperation[], totalCount?: number
         const amount = Number(op.amount) || 0;
         const target = op.type === "EXPENSE" ? expenseByCurrency : incomeByCurrency;
         addCurrencyAmount(target, op.currency, amount);
+        if (op.type !== "EXPENSE" && typeof op.profit === "number" && Number.isFinite(op.profit)) {
+            totalProfit += op.profit;
+        }
     }
 
     return {
         incomeByCurrency,
         expenseByCurrency,
+        totalProfit,
         count: totalCount ?? operations.length,
     };
 }
@@ -174,7 +264,7 @@ export async function getUnifiedHistory(options: {
                 saleWhere.userId = staffId;
             }
 
-            const [total, sales] = await Promise.all([
+            const [total, sales, rates] = await Promise.all([
                 prisma.sale.count({ where: saleWhere }),
                 prisma.sale.findMany({
                     where: saleWhere,
@@ -190,6 +280,7 @@ export async function getUnifiedHistory(options: {
                     skip,
                     take: pageSize,
                 }),
+                getExchangeRates(shopId),
             ]);
 
             const items: UnifiedOperation[] = sales.map((sale) => {
@@ -217,6 +308,7 @@ export async function getUnifiedHistory(options: {
                 const customerName = sale.customer 
                     ? sale.customer.name 
                     : (isDebt ? "VERESİYE MÜŞTERİ" : "HIZLI SATIŞ");
+                const saleProfit = isFullyReturned ? 0 : computeSaleProfitTRY(sale, rates);
 
                 return {
                     id: sale.id,
@@ -226,6 +318,7 @@ export async function getUnifiedHistory(options: {
                     amount: isFullyReturned ? 0 : saleFinalAmount,
                     originalAmount: Number(sale.totalAmount),
                     isReturned: isFullyReturned,
+                    profit: saleProfit,
                     currency: sale.transaction?.currency || "TRY",
                     customerName,
                     customerId: sale.customerId || undefined,
@@ -250,19 +343,35 @@ export async function getUnifiedHistory(options: {
                     where: saleWhere,
                     select: {
                         finalAmount: true,
-                        transaction: { select: { currency: true } },
+                        transaction: { select: { amount: true, currency: true } },
+                        items: {
+                            select: {
+                                quantity: true,
+                                unitPrice: true,
+                                product: {
+                                    select: {
+                                        name: true,
+                                        buyPrice: true,
+                                        category: { select: { name: true } },
+                                    },
+                                },
+                            },
+                        },
                     },
                 });
                 const incomeByCurrency = createEmptyCurrencyBucket();
+                let totalProfit = 0;
                 for (const s of allSalesForSummary) {
                     const saleFinal = Number(s.finalAmount) || 0;
                     if (saleFinal > 0) {
                         addCurrencyAmount(incomeByCurrency, s.transaction?.currency, saleFinal);
+                        totalProfit += computeSaleProfitTRY(s, rates);
                     }
                 }
                 summary = {
                     incomeByCurrency,
                     expenseByCurrency: createEmptyCurrencyBucket(),
+                    totalProfit,
                     count: total,
                 };
             }
@@ -348,7 +457,7 @@ export async function getUnifiedHistory(options: {
             where.userId = staffId;
         }
 
-        const [total, transactions] = await Promise.all([
+        const [total, transactions, rates] = await Promise.all([
             prisma.transaction.count({ where }),
             prisma.transaction.findMany({
                 where,
@@ -358,7 +467,7 @@ export async function getUnifiedHistory(options: {
                     financeAccount: true,
                     sale: {
                         include: {
-                            items: { include: { product: true } },
+                            items: { include: { product: { include: { category: true } } } },
                         },
                     },
                     debt: true,
@@ -367,6 +476,7 @@ export async function getUnifiedHistory(options: {
                 skip,
                 take: pageSize,
             }),
+            getExchangeRates(shopId),
         ]);
 
         const items: UnifiedOperation[] = transactions
@@ -441,6 +551,10 @@ export async function getUnifiedHistory(options: {
                 ? "İADE" 
                 : (isFullyReturned ? "İADE EDİLDİ" : (isPartiallyReturned ? "KISMİ İADE" : (isExpense ? "GİDER" : (isSale ? "SATIŞ" : (isDebt ? "VERESİYE" : "TAHSİLAT")))));
 
+            const saleProfit = !isExpense && !isFullyReturned && tx.sale
+                ? computeSaleProfitTRY({ ...tx.sale, transaction: { amount: tx.amount, currency: tx.currency } }, rates)
+                : undefined;
+
             return {
                 id: tx.id,
                 type,
@@ -449,6 +563,7 @@ export async function getUnifiedHistory(options: {
                 amount: displayAmount,
                 originalAmount: Number(tx.amount),
                 isReturned: isFullyReturned,
+                profit: saleProfit,
                 currency: tx.currency,
                 customerName,
                 customerId: tx.customerId || undefined,
@@ -475,11 +590,29 @@ export async function getUnifiedHistory(options: {
                     type: true,
                     amount: true,
                     currency: true,
-                    sale: { select: { finalAmount: true } },
+                    sale: {
+                        select: {
+                            finalAmount: true,
+                            items: {
+                                select: {
+                                    quantity: true,
+                                    unitPrice: true,
+                                    product: {
+                                        select: {
+                                            name: true,
+                                            buyPrice: true,
+                                            category: { select: { name: true } },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
                 },
             });
             const incomeByCurrency = createEmptyCurrencyBucket();
             const expenseByCurrency = createEmptyCurrencyBucket();
+            let totalProfit = 0;
             for (const tx of allTxForSummary) {
                 const isExpense = tx.type === "EXPENSE";
                 const rawAmount = Number(tx.amount) || 0;
@@ -489,10 +622,14 @@ export async function getUnifiedHistory(options: {
                 const displayAmount = isFullyReturned ? 0 : (isPartiallyReturned ? saleFinalAmount : rawAmount);
                 if (displayAmount === 0) continue;
                 addCurrencyAmount(isExpense ? expenseByCurrency : incomeByCurrency, tx.currency, displayAmount);
+                if (!isExpense && tx.sale) {
+                    totalProfit += computeSaleProfitTRY({ ...tx.sale, transaction: { amount: tx.amount, currency: tx.currency } }, rates);
+                }
             }
             summary = {
                 incomeByCurrency,
                 expenseByCurrency,
+                totalProfit,
                 count: total,
             };
         }
@@ -514,6 +651,7 @@ export async function getUnifiedHistory(options: {
             summary: {
                 incomeByCurrency: createEmptyCurrencyBucket(),
                 expenseByCurrency: createEmptyCurrencyBucket(),
+                totalProfit: 0,
                 count: 0,
             },
         };
@@ -634,7 +772,7 @@ const createEmptyPeriod = (key: PeriodKey, date: Date) => ({
 export async function getSalesHistoryReport(options: { 
     startDate?: string | Date; 
     endDate?: string | Date;
-    comparisonMode?: "TTD" | "ROLLING_SPAN";
+    comparisonMode?: "TTD" | "ROLLING_SPAN" | "FULL_MONTH";
 } = {}): Promise<SalesHistoryReport> {
     try {
         const shopId = await getShopId();
@@ -664,6 +802,14 @@ export async function getSalesHistoryReport(options: {
             previousStart = startOfDay(subDays(previousEnd, spanDays));
             twoAgoEnd = endOfDay(subDays(previousStart, 1));
             twoAgoStart = startOfDay(subDays(twoAgoEnd, spanDays));
+            isTimeToDate = false;
+        } else if (options.comparisonMode === "FULL_MONTH") {
+            const prevMonthDate = subMonths(currentStart, 1);
+            const twoAgoDate = subMonths(currentStart, 2);
+            previousStart = startOfMonth(prevMonthDate);
+            previousEnd = endOfMonth(prevMonthDate);
+            twoAgoStart = startOfMonth(twoAgoDate);
+            twoAgoEnd = endOfMonth(twoAgoDate);
             isTimeToDate = false;
         } else {
             // TTD Equal Calendar Days (Default)

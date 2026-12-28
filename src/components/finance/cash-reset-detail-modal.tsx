@@ -128,8 +128,20 @@ export function CashResetDetailModal({
     const totalIncome = Number(reset.summary?.totalIncome || 0);
     const totalExpense = Number(reset.summary?.totalExpense || 0);
     const salesVolume = Number(reset.summary?.salesVolume || 0);
+    const salesProfit = Number(reset.summary?.salesProfit || 0);
     const salesCount = Number(reset.summary?.salesCount || 0);
     const totalBalance = Number(reset.totalBalance || 0);
+
+    const displayNotes = (() => {
+        const rawNotes = (reset.notes || "").trim();
+        const hasProfitLine = /satış kârı|satis kari/i.test(rawNotes);
+        if (hasProfitLine) return rawNotes;
+        const extraLines = [
+            `💰 Net Satış (Ciro): ${formatMoney(salesVolume)} (${salesCount} adet satış)`,
+            `💵 Net Satış Kârı: ${formatMoney(salesProfit)}`,
+        ].join("\n");
+        return rawNotes ? `${rawNotes}\n${extraLines}` : extraLines;
+    })();
 
     return (
         <Dialog
@@ -319,13 +331,22 @@ export function CashResetDetailModal({
                         </div>
                     </div>
 
-                    {/* Satış Hacmi Şeridi */}
-                    <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-muted/25 border border-border/50 text-xs">
-                        <span className="flex items-center gap-2 text-muted-foreground font-medium">
-                            <ShoppingCart className="h-3.5 w-3.5 text-primary" />
-                            Dönem Satış Hacmi ({salesCount} işlem)
-                        </span>
-                        <span className="font-bold text-foreground tabular-nums">{formatMoney(salesVolume)}</span>
+                    {/* Net Satış (Ciro) & Net Satış Kârı Şeridi */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-blue-500/5 border border-blue-500/20 text-xs">
+                            <span className="flex items-center gap-2 text-muted-foreground font-medium">
+                                <ShoppingCart className="h-3.5 w-3.5 text-blue-500" />
+                                Net Satış ({salesCount} işlem)
+                            </span>
+                            <span className="font-bold text-blue-600 dark:text-blue-400 tabular-nums">{formatMoney(salesVolume)}</span>
+                        </div>
+                        <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 text-xs">
+                            <span className="flex items-center gap-2 text-muted-foreground font-medium">
+                                <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />
+                                Net Satış Kârı
+                            </span>
+                            <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">+{formatMoney(salesProfit)}</span>
+                        </div>
                     </div>
 
                     {/* Hesap Bazında Kapanış Bakiyeleri */}
@@ -368,13 +389,13 @@ export function CashResetDetailModal({
                         </div>
                     </div>
 
-                    {reset.notes && (
+                    {displayNotes && (
                         <div className="rounded-xl border border-border/50 bg-muted/15 p-3 space-y-1">
                             <h4 className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                                 Dönem Notları
                             </h4>
                             <div className="text-[11px] text-muted-foreground whitespace-pre-line leading-relaxed">
-                                {reset.notes}
+                                {displayNotes}
                             </div>
                         </div>
                     )}

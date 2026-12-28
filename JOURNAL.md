@@ -41,6 +41,19 @@
 
 ## Degisiklik Gunlugu
 
+- [x] 2026-12-28: `@satis` Mobil Açıklama Alanı, Kaydırılabilir Ürün Arama Listesi ve Duyarlı Ürün Arama Algoritması:
+  - **Duyarlı Ürün Arama (`matchesProductSearch` - `src/lib/utils.ts`):**
+    - `"smart 9"` gibi model aramalarında sayısal token'ların (`9`) barkod/SKU içindeki veya `19`/`3900` gibi sayıların içindeki rakamlarla yanlış eşleşmesi engellendi (sayı ve tek karakter sınır kontrolü + çoklu kelimede ham barkod/SKU hariç tutuldu).
+    - Boşluksuz/tire-duyarsız eşleştirme (`matchesCompactWithBoundary`) eklendi; `"smart 9"` araması artık hem `"Smart 9"` hem `"Smart9"` ürünlerini getiriyor, `"Smart 8"` veya `"Smart 19"` gibi ilgisiz sonuçları eliyor.
+  - **Mobil Açıklama & Kaydırılabilir Ürün Listesi (`POSInterface` - `src/components/pos/pos-interface.tsx`):**
+    - Mobilde `hidden lg:flex` bloğunun içinde gizli kalan `saleDescription` ("Satış notu veya açıklama") alanı müşteri kartından ayrılarak hem mobil hem masaüstü sepetinde görünür hale getirildi.
+    - Mobil ürün paneline sabitlenmiş `h-[calc(100dvh-5.25rem)] overflow-hidden` yapısı verilerek arama çubuğu üstte sabit tutuldu ve ürün listesi kendi içinde kaydırılabilir (`overflow-y-auto`) hale getirildi.
+    - Arama yapılırken (`debouncedSearchTerm` doluysa) sonuçların sayfa limitine takılmadan 100 ürüne kadar tek kaydırılabilir listede gösterilmesi sağlandı.
+
+- [x] 2026-12-28: Kasa Bakiyesi Detay Modalı "Kasaya Giren Para" Kartına Aylık Net Kâr Eklentisi:
+  - **`getCashBalanceMonthlyDetails` (`src/lib/actions/dashboard-detail-actions.ts`):** Seçili aya ait satış kârı (satış tutarı - ürün alış maliyeti) ve teslim edilen servis kârı (`calculateServiceProfitAnalytics`) toplamından oluşan `monthNetProfit` hesaplaması eklendi.
+  - **`CashBalanceDetailModal` (`src/components/dashboard/modals/cash-balance-detail-modal.tsx`):** Ana ekrandan Kasa Bakiyesi kartına tıklandığında açılan modaldaki **"Kasaya Giren Para"** kartının içine brüt giriş tutarının yanında **"Aylık Net Kâr"** satırı eklendi.
+
 - [x] 2026-12-01: Personel Yönetimi Güvenlik Sertleştirme, Şifre Politikası & Erişim Kontrolü İyileştirmeleri:
   - **Sunucu Tarafı Güvenlik (`src/lib/actions/staff-actions.ts`):**
     - Tüm yönetim aksiyonlarına (`createStaff`, `updateStaff`, `deleteStaff`, `assignLeave`, `deleteLeave`, `updateRoleTemplate`) `requireStaffManager()` (`SUPER_ADMIN`, `SHOP_MANAGER`, `ADMIN`, `MANAGER`) yetki kontrolü eklendi.
@@ -3109,3 +3122,72 @@ ArayÃ¼zdeki "..." sorunu ve bayilerin kayÄ±t sÄ±rasÄ±nda "asÄ±lÄ± ka
            - Ödeme modalında tek tıkla tam borcu doldurma butonu ve fazla tutar girildiğinde emanet kasa oluşmayacağını, sadece borcun kapatılacağını bildiren bilgilendirme banner'ı eklendi.
            - Sipariş tablosunda `#order.orderNo` gösterimi düzeltildi ve ödeme sonrası profil anında dinamik olarak güncellenecek şekilde bağlandı.
     - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata (exit code 0) ile doğrulandı. Geliştirme sunucusu açık olduğu için proje kuralına titizlikle uyularak `npm run build` çalıştırılmadı.
+
+- **2026-12-28 - Satış Arşivi Kâr Gösterimi ve "Bu Hafta" Filtresi Düzeltmesi**:
+    - **Kullanıcı Talebi**:
+        1. `Satış Arşivi` (`/satis/gecmis`) işlem listesinde her satış tutarının altında parantez içinde o satıştan elde edilen kârın gösterilmesi.
+        2. Dönem toplamı (tablo üstü ve alt toplam satırı) alanında toplam satış kârının da gösterilmesi.
+        3. "Bu Hafta" hızlı filtresi seçildiğinde haftalık verilerin görünmemesi sorununun düzeltilmesi.
+    - **Uygulanan Çözüm**:
+        1. **Satış Kârı Hesaplama ([`activity-actions.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/actions/activity-actions.ts))**:
+           - `UnifiedOperation` tipine `profit?: number` ve `UnifiedHistorySummary` tipine `totalProfit: number` alanı eklendi.
+           - `getUnifiedHistory` içinde (`typeFilter === "SALE"` ve `ALL`/diğer dallarda, sayfalı özet dahil) rapor panelindeki maliyet kurallarıyla (`getProductCostTRY`, indirim/özel fiyat oranlama) birebir uyumlu `computeSaleProfitTRY` yardımcısı ile her satışın net kârı ve dönem toplam satış kârı hesaplandı.
+        2. **Satır & Toplam Alanı Gösterimi ([`sales-history-row.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/satis/parts/sales-history-row.tsx), [`sales-history-client.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/satis/sales-history-client.tsx))**:
+           - `SalesHistoryRow` bileşeninde iade edilmemiş satışların tutarının hemen altında `(Kâr: ₺...)` (varsayılan para birimine çevrilerek) gösterildi.
+           - `SalesHistoryClient` içinde `displayedTotals.profit` hesaplanarak hem `Tutar` sütun başlığındaki `Dönem Toplamı` altında hem de tablo altındaki `Seçili Tarih Aralığı / Filtre Toplamı` hücresinde `(Satış Kârı: ₺...)` olarak gösterildi.
+        3. **"Bu Hafta" Filtresi Düzeltmesi ([`sales-history-client.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/satis/sales-history-client.tsx))**:
+           - `setQuickRange("thisWeek")` pazartesi günlerinde `startOfWeek` nedeniyle yalnızca bugünü (1 gün) filtreleyip haftalık veri göstermiyordu; `startOfDay(subDays(now, 6))` – `endOfDay(now)` aralığına güncellenerek her gün 7 günlük haftalık aralığı göstermesi sağlandı.
+    - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata ile geçti.
+
+- **2026-12-28 - Kasa Raporu Geçmiş Aylar Net Satış/Kâr Görünümü ve Finansal Hareketlerde Ay Bazlı Filtre + Global Arama**:
+    - **Kullanıcı Talebi**:
+        1. `/satis/kasa` sayfasında kapanan ayların net satış (ciro), net satış kârı ve giderlerinin hem özet şeridinde, hem ay kartlarında, hem detay modalında hem de dönem notlarında görünmesi.
+        2. Finansal hareketler tablosunda ay ay filtreleme yapılabilmesi.
+        3. Finansal hareketler arama kutusuna müşteri adı vb. yazıldığında yalnızca seçili/mevcut aydaki kayıtlar yerine tüm aylardaki kayıtların getirilmesi.
+    - **Uygulanan Çözüm**:
+        1. **Sunucu Tarafı Hesaplama & Ay Filtresi ([`finance-actions.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/actions/finance-actions.ts))**:
+           - `computeSaleRevenueAndProfitTRY` ve `getFinanceProductCostTRY` yardımcıları eklendi; `getCashRegisterResetReport` içinde her kapanan dönem için `salesVolume` (net satış cirosu) ve `salesProfit` (net satış kârı) ile kümülatif `totalSalesVolume` / `totalSalesProfit` hesaplandı.
+           - Aylık kasa kapanışı oluştururken/güncellerken (`closeMonthlyCashRegister`) dönem notlarına `Net Satış (Ciro)` ve `Net Satış Kârı` satırları eklendi.
+           - `getTransactions` içine `monthKey` (`YYYY-MM`) filtresi eklendi ve `search` dolu olduğunda `monthKey` tarih kısıtını devre dışı bırakarak tüm aylarda arama yapması sağlandı.
+        2. **Kasa Sıfırlama & Arşiv Geçmişi UI ([`cash-reset-report.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/finance/cash-reset-report.tsx), [`cash-reset-detail-modal.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/finance/cash-reset-detail-modal.tsx))**:
+           - Kümülatif özet şeridine **Net Satış (Ciro)** ve **Net Satış Kârı** kartları eklendi; her ay kartının altında kompakt **Ciro / Kâr / Gider** kırılımı gösterildi.
+           - Detay modalında `Net Satış` ve `Net Satış Kârı` şeritleri yan yana gösterildi ve eski kapanış kayıtları dahil dönem notlarında net satış ve kâr bilgilerinin görünmesi sağlandı.
+        3. **Finansal Hareketler Ay Seçici & Tüm Aylarda Arama ([`kasa/page.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/app/(dashboard)/satis/kasa/page.tsx), [`transaction-list-stream.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/finance/streamed/transaction-list-stream.tsx), [`transaction-history.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/finance/transaction-history.tsx))**:
+           - Finansal hareketler tarih filtresine son 14 ayı ve geçmiş hareket aylarını kapsayan `Ay YYYY` seçenekleri eklendi; seçilen aya göre sunucudan ilgili ayın hareketleri çekildi.
+           - Arama kutusuna yazı yazıldığında hem sunucu sorgusunda hem istemci filtresinde tarih/ay kısıtı otomatik kaldırılarak tüm aylardaki eşleşen hareketlerin (`Tüm aylarda aranıyor` rozeti ile) listelenmesi sağlandı.
+    - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata (exit code 0) ile geçti.
+
+- **2026-12-28 - Raporlar & Analizler Sayfası (Bu Ay vs Geçen Ay Yönetici Özeti ve Detaylı Kıyaslama)**:
+    - **Kullanıcı Talebi**:
+        1. `Raporlar & Analizler` (`/raporlar`) sayfasının ilk bakışta daha kapsamlı ve bilgilendirici hale getirilmesi.
+        2. Bu ay ile geçen ayın net satış, kâr, gider, işlem adedi, servis ve ödeme kanalı bazında doğrudan kıyaslanarak gösterilmesi.
+    - **Uygulanan Çözüm**:
+        1. **Sunucu Tarafı Kıyaslama Metrikleri ([`report-actions.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/actions/report-actions.ts), [`activity-actions.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/actions/activity-actions.ts))**:
+           - `getDashboardStats` içine `prevMonthRevenue`, `completedServicesPrevMonth`, `newCustomersThisMonth`, `newCustomersPrevMonth`, `totalProducts`, `totalStockUnits` ve `totalStockValue` eklendi.
+           - `getSalesHistoryReport` fonksiyonuna `"FULL_MONTH"` kıyaslama modu eklenerek hem `Eşdeğer Gün (MTD)` hem `Geçen Ay Tam` karşılaştırması desteklendi.
+        2. **Sayfa Veri Bağlantısı ([`raporlar-page-client.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/app/(dashboard)/raporlar/raporlar-page-client.tsx))**:
+           - `RaporlarData` içinde `getSalesHistoryReport` paralel olarak çekilip `comparisonMode` (`TTD` / `FULL_MONTH`) geçişi ile `RaporlarClient` bileşenine bağlandı.
+        3. **Yönetici Kıyaslama Kokpiti ([`raporlar-client.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/reports/raporlar-client.tsx))**:
+           - Üst başlığa `Eşdeğer Gün (MTD)` / `Geçen Ay Tam` kıyaslama seçici ve dönem tarih bilgi şeridi eklendi.
+           - **6'lı Bu Ay vs Geçen Ay Ana KPI Kartları**: Net Satış (Ciro), Net Satış Kârı & Kâr Marjı, Toplam Gider & Kâr-Gider dengesi, Satış Adedi & Ortalama Sepet, Tamamlanan Servis & Müşteri, Envanter Değeri & Kritik Stok uyarısı.
+           - **Ödeme Kanalları Kıyaslaması** (Nakit, Kredi Kartı, Havale/EFT, Veresiye için Bu Ay vs Geçen Ay, pay oranı ve değişim rozetleri) + **Ayın En İyi Günü** ve **Akıllı İçgörüler**.
+           - Mevcut grafiklere ek olarak **Kategori Performansı**, **Personel Performansı** ve **Bu Ay En Çok Satan & Kâr Getiren Ürünler** panelleri eklendi.
+    - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata ile geçti.
+
+- **2026-12-28 - Veresiye Tekli ve Çoklu Müşteri Silme (Stok İadesi & Kasa Aktarım Seçenekli)**:
+    - **Kullanıcı Talebi**:
+        1. Veresiye sayfasında (`/veresiye`) çoklu müşteri seçiminde silme butonunun etkinleştirilmesi ve aynı silme mantığının tekli müşteri menüsünde de sunulması.
+        2. Silme modalında seçilen müşterilerin toplam kalan borçlarının gösterilmesi.
+        3. Satılan ürünlerin stoğa geri eklenip eklenmeyeceği (`Satıldı Olarak Kalsın` vs `Ürünleri Stoğa Geri Ekle`) ve kalan borcun kasaya/bakiyeye eklenip eklenmeyeceği (`Ekleme`, `Tamamını Ekle`, `Manuel Tutar` + kasa seçimi) seçeneklerinin sunulması.
+        4. İşlem onaylandığında müşterilerin veresiye listesinden kaldırılması.
+    - **Uygulanan Çözüm**:
+        1. **Sunucu Tarafı Toplu/Tekli Veresiye Silme ([`debt-actions.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/actions/debt-actions.ts))**:
+           - `deleteVeresiyeCustomers` aksiyonu eklendi: Tekli veya çoklu `customerIds` için `Debt` kayıtlarını temizler; `RESTORE_STOCK` seçilirse satış kalemlerindeki ürünleri `Product.stock` üzerine geri ekleyip `InventoryLog` (`RETURN`) oluşturur ve satış tutarını sıfırlar; `KEEP_SOLD` seçilirse satış ve stokları korur.
+           - `balanceMode` (`NONE` / `FULL` / `MANUAL`) değerine göre seçilen `FinanceAccount` bakiyesini artırıp `Tahsilat` kategorisinde `INCOME` hareketi oluşturur ve `AuditLog` kaydı düşer.
+        2. **Silme Onay Modalı ([`veresiye-delete-modal.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/finance/veresiye/veresiye-delete-modal.tsx))**:
+           - Seçilen müşteri listesini, toplam TL/USD ve birleşik kalan borcu gösterir.
+           - Stok yönetimi (`Satıldı Olarak Kalsın` / `Ürünleri Stoğa Geri Ekle`) ve bakiye aktarımı (`Ekleme` / `Tamamını Ekle` / `Manuel Tutar` + kasa seçimi) kontrollerini sunar.
+        3. **Arayüz Entegrasyonu ([`veresiye-client.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/finance/veresiye-client.tsx), [`veresiye-customer-card.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/finance/veresiye/veresiye-customer-card.tsx))**:
+           - Çoklu seçim yapıldığında üst çubuğa **Seçilenleri Sil (N)** butonu eklendi.
+           - Müşteri kartının üç nokta (`⋮`) menüsüne tekli silme için **Veresiyeden Sil** seçeneği eklendi.
+    - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata (exit code 0) ile geçti.

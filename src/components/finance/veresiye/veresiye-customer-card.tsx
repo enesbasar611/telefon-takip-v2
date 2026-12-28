@@ -10,7 +10,8 @@ import {
     Eye,
     MoreVertical,
     PlusCircle,
-    RotateCcw
+    RotateCcw,
+    Trash2
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +48,7 @@ interface VeresiyeCustomerCardProps {
     onDetail: (item: any) => void;
     onPayment: (item: any) => void;
     onRefund?: (item: any) => void;
+    onDelete?: (item: any) => void;
     isSelected: boolean;
     onSelect: (id: string) => void;
 }
@@ -63,6 +65,7 @@ export function VeresiyeCustomerCard({
     onDetail,
     onPayment,
     onRefund,
+    onDelete,
     isSelected,
     onSelect
 }: VeresiyeCustomerCardProps) {
@@ -311,6 +314,19 @@ export function VeresiyeCustomerCard({
                                     >
                                         <RotateCcw className="w-3.5 h-3.5" />
                                         <span>Emanet İade Et</span>
+                                    </DropdownMenuItem>
+                                </>
+                            )}
+
+                            {onDelete && (
+                                <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                        onClick={() => onDelete(item)}
+                                        className="flex items-center gap-2 text-xs font-semibold py-2 text-rose-600 dark:text-rose-400 cursor-pointer"
+                                    >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>Veresiyeden Sil</span>
                                     </DropdownMenuItem>
                                 </>
                             )}

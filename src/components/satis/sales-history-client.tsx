@@ -153,7 +153,7 @@ export function SalesHistoryClient({
         };
 
         if (historyData?.summary) {
-            const { incomeByCurrency, expenseByCurrency, count } = historyData.summary;
+            const { incomeByCurrency, expenseByCurrency, totalProfit = 0, count } = historyData.summary;
             const income =
                 convertAmount(Number(incomeByCurrency.TRY || 0), "TRY") +
                 convertAmount(Number(incomeByCurrency.USD || 0), "USD") +
@@ -162,22 +162,25 @@ export function SalesHistoryClient({
                 convertAmount(Number(expenseByCurrency.TRY || 0), "TRY") +
                 convertAmount(Number(expenseByCurrency.USD || 0), "USD") +
                 convertAmount(Number(expenseByCurrency.EUR || 0), "EUR");
+            const profit = convertAmount(Number(totalProfit || 0), "TRY");
 
             return {
                 net: income - expense,
                 income,
                 expense,
+                profit,
                 count,
             };
         }
 
         const items = historyData?.items || [];
         if (items.length === 0) {
-            return { net: 0, income: 0, expense: 0, count: 0 };
+            return { net: 0, income: 0, expense: 0, profit: 0, count: 0 };
         }
 
         let income = 0;
         let expense = 0;
+        let profit = 0;
 
         items.forEach((op: UnifiedOperation) => {
             if (op.isReturned || op.status === "İADE EDİLDİ" || (op.amount === 0 && (op.type === "SALE" || !!op.saleId))) {
@@ -189,6 +192,9 @@ export function SalesHistoryClient({
                 expense += amount;
             } else {
                 income += amount;
+                if (typeof op.profit === "number") {
+                    profit += convertAmount(op.profit, "TRY");
+                }
             }
         });
 
@@ -196,6 +202,7 @@ export function SalesHistoryClient({
             net: income - expense,
             income,
             expense,
+            profit,
             count: historyData?.total ?? items.length,
         };
     }, [historyData?.summary, historyData?.items, historyData?.total, defaultCurrency, rates]);
@@ -254,8 +261,7 @@ export function SalesHistoryClient({
                 range = { from: startOfDay(yesterday), to: endOfDay(yesterday) };
                 break;
             case "thisWeek":
-                const weekStart = startOfWeek(now, { weekStartsOn: 1 });
-                range = { from: weekStart, to: endOfDay(now) };
+                range = { from: startOfDay(subDays(now, 6)), to: endOfDay(now) };
                 break;
             case "thisMonth":
             case "thisMonthTTD":
@@ -786,14 +792,21 @@ export function SalesHistoryClient({
                                         <div className="flex flex-col items-end gap-0.5">
                                             <span>Tutar</span>
                                             {(historyData.total > 0 || historyData.items.length > 0) && (
-                                                <span className={cn(
-                                                    "text-xs font-black tracking-tight normal-case",
-                                                    displayedTotals.net > 0 ? "text-blue-600 dark:text-blue-400" :
-                                                    displayedTotals.net < 0 ? "text-rose-600 dark:text-rose-400" :
-                                                    "text-foreground"
-                                                )}>
-                                                    Dönem Toplamı: {displayedTotals.net < 0 ? "-" : displayedTotals.net > 0 ? "+" : ""}{currencySymbol}{Math.abs(displayedTotals.net).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                </span>
+                                                <div className="flex flex-col items-end">
+                                                    <span className={cn(
+                                                        "text-xs font-black tracking-tight normal-case",
+                                                        displayedTotals.net > 0 ? "text-blue-600 dark:text-blue-400" :
+                                                        displayedTotals.net < 0 ? "text-rose-600 dark:text-rose-400" :
+                                                        "text-foreground"
+                                                    )}>
+                                                        Dönem Toplamı: {displayedTotals.net < 0 ? "-" : displayedTotals.net > 0 ? "+" : ""}{currencySymbol}{Math.abs(displayedTotals.net).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                    </span>
+                                                    {displayedTotals.profit > 0 && (
+                                                        <span className="text-[11px] font-bold tracking-tight normal-case text-emerald-600 dark:text-emerald-400">
+                                                            (Satış Kârı: {currencySymbol}{displayedTotals.profit.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                                                        </span>
+                                                    )}
+                                                </div>
                                             )}
                                         </div>
                                     </th>
@@ -877,6 +890,11 @@ export function SalesHistoryClient({
                                                 )}>
                                                     {displayedTotals.net < 0 ? "-" : displayedTotals.net > 0 ? "+" : ""}{currencySymbol}{Math.abs(displayedTotals.net).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                 </span>
+                                                {displayedTotals.profit > 0 && (
+                                                    <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                                                        (Satış Kârı: {currencySymbol}{displayedTotals.profit.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                                                    </span>
+                                                )}
                                                 {displayedTotals.income > 0 && displayedTotals.expense > 0 && (
                                                     <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
                                                         <span className="text-emerald-600 dark:text-emerald-400">+{currencySymbol}{displayedTotals.income.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}</span>

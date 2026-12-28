@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import {
   getDashboardStats,
   getSalesReport,
@@ -9,10 +9,11 @@ import {
   getDeviceBrandDistribution,
   getCashflowReport
 } from "@/lib/actions/report-actions";
+import { getSalesHistoryReport } from "@/lib/actions/activity-actions";
+import { startOfMonth, endOfDay } from "date-fns";
 import { RaporlarClient } from "@/components/reports/raporlar-client";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useQuery } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 const statusColors: Record<string, string> = {
   PENDING: "#94a3b8",
@@ -54,16 +55,24 @@ function RaporlarSkeleton() {
 }
 
 function RaporlarData() {
-  const { data: reports, isLoading } = useQuery({
-    queryKey: ["reports-summary"],
+  const [comparisonMode, setComparisonMode] = useState<"TTD" | "FULL_MONTH">("TTD");
+
+  const { data: reports, isLoading, isFetching } = useQuery({
+    queryKey: ["reports-summary", comparisonMode],
     queryFn: async () => {
-      const [stats, salesData, serviceMetricsRaw, topProductsRaw, brandDistribution, cashflow] = await Promise.all([
+      const now = new Date();
+      const [stats, salesData, serviceMetricsRaw, topProductsRaw, brandDistribution, cashflow, comparisonReport] = await Promise.all([
         getDashboardStats(),
         getSalesReport(),
         getServiceMetrics(),
         getTopProductsReport(6),
         getDeviceBrandDistribution(),
-        getCashflowReport()
+        getCashflowReport(),
+        getSalesHistoryReport({
+          startDate: startOfMonth(now),
+          endDate: endOfDay(now),
+          comparisonMode,
+        }),
       ]);
 
       const serviceMetrics = serviceMetricsRaw.map((m: any) => ({
@@ -85,14 +94,20 @@ function RaporlarData() {
         serviceMetrics,
         cashflow,
         topProducts,
-        brandDistribution
+        brandDistribution,
+        comparisonReport,
       };
     },
+    placeholderData: keepPreviousData,
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
 
-  if (isLoading || !reports) {
+  if (isLoading && !reports) {
+    return <RaporlarSkeleton />;
+  }
+
+  if (!reports) {
     return <RaporlarSkeleton />;
   }
 
@@ -104,6 +119,10 @@ function RaporlarData() {
       cashflow={reports.cashflow}
       topProducts={reports.topProducts}
       brandDistribution={reports.brandDistribution}
+      comparisonReport={reports.comparisonReport}
+      comparisonMode={comparisonMode}
+      onComparisonModeChange={setComparisonMode}
+      isRefreshing={isFetching}
     />
   );
 }

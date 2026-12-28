@@ -377,15 +377,24 @@ export function TransactionHistory({
     transactions,
     search,
     onSearchChange,
+    dateFilter: controlledDateFilter,
+    onDateFilterChange,
 }: {
     transactions: any[];
     search: string;
     onSearchChange: (value: string) => void;
+    dateFilter?: string;
+    onDateFilterChange?: (value: string) => void;
 }) {
     const [paymentFilter, setPaymentFilter] = useState<string>("ALL");
     const [typeFilter, setTypeFilter] = useState<"ALL" | "INCOME" | "EXPENSE">("ALL");
     const [accountFilter, setAccountFilter] = useState<string>("ALL");
-    const [dateFilter, setDateFilter] = useState<string>("THIS_MONTH");
+    const [internalDateFilter, setInternalDateFilter] = useState<string>("THIS_MONTH");
+    const dateFilter = controlledDateFilter ?? internalDateFilter;
+    const setDateFilter = (val: string) => {
+        setInternalDateFilter(val);
+        onDateFilterChange?.(val);
+    };
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [deleteSaleId, setDeleteSaleId] = useState<string | null>(null);
@@ -442,6 +451,34 @@ export function TransactionHistory({
         onSearchChange("");
     };
 
+    const monthOptions = useMemo(() => {
+        const set = new Set<string>();
+        const now = new Date();
+        for (let i = 0; i < 14; i++) {
+            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+            set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+        }
+        transactions.forEach((t) => {
+            if (t.createdAt) {
+                const d = new Date(t.createdAt);
+                if (!isNaN(d.getTime())) {
+                    set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+                }
+            }
+        });
+        const monthNames = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+        return Array.from(set)
+            .sort()
+            .reverse()
+            .map((key) => {
+                const [y, m] = key.split("-");
+                return {
+                    value: `MONTH_${key}`,
+                    label: `${monthNames[Number(m) - 1] || m} ${y}`,
+                };
+            });
+    }, [transactions]);
+
     const filtered = useMemo(() => {
         return transactions.filter((t) => {
             if (t.paymentMethod === "DEBT") return false;
@@ -465,8 +502,9 @@ export function TransactionHistory({
                 t.financeAccount?.id === accountFilter ||
                 t.account?.id === accountFilter;
 
+            // Arama yapıldığında (müşteri adı vb.) yalnızca bu ayla sınırlamadan tüm aylardaki sonuçları göster
             let matchDate = true;
-            if (dateFilter !== "ALL") {
+            if (!needle && dateFilter !== "ALL") {
                 const d = new Date(t.createdAt);
                 if (!isNaN(d.getTime())) {
                     if (dateFilter === "TODAY") matchDate = isToday(d);
@@ -817,26 +855,31 @@ export function TransactionHistory({
                             </Select>
                         </div>
 
-                        <div className="w-[160px]">
+                        <div className="w-[175px]">
                             <Select value={dateFilter} onValueChange={(v) => setDateFilter(v)}>
                                 <SelectTrigger className="h-8 rounded-xl text-xs border-zinc-200 dark:border-zinc-800 bg-muted/20">
-                                    <SelectValue placeholder="Tarih Filtresi" />
+                                    <SelectValue placeholder="Tarih / Ay Filtresi" />
                                 </SelectTrigger>
-                                <SelectContent className="rounded-xl">
-                                    {dateFilter.startsWith("MONTH_") && (() => {
-                                        const [y, m] = dateFilter.replace("MONTH_", "").split("-");
-                                        const monthNames = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
-                                        const label = `${monthNames[Number(m) - 1] || m} ${y}`;
-                                        return <SelectItem value={dateFilter}>{label}</SelectItem>;
-                                    })()}
+                                <SelectContent className="rounded-xl max-h-72">
                                     <SelectItem value="THIS_MONTH">Bu Ay</SelectItem>
                                     <SelectItem value="TODAY">Bugün</SelectItem>
                                     <SelectItem value="YESTERDAY">Dün</SelectItem>
                                     <SelectItem value="THIS_WEEK">Bu Hafta</SelectItem>
                                     <SelectItem value="ALL">Tüm Zamanlar</SelectItem>
+                                    {monthOptions.map((mOpt) => (
+                                        <SelectItem key={mOpt.value} value={mOpt.value}>
+                                            {mOpt.label}
+                                        </SelectItem>
+                                    ))}
                                 </SelectContent>
                             </Select>
                         </div>
+
+                        {search.trim().length > 0 && (
+                            <Badge variant="outline" className="h-7 px-2.5 text-[10px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20">
+                                Tüm aylarda aranıyor
+                            </Badge>
+                        )}
 
                         {isFilterActive && (
                             <Button

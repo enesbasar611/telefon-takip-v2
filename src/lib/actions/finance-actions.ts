@@ -17,6 +17,87 @@ function toSupportedCurrency(value?: string | null): TransactionCurrency {
   return value === "USD" || value === "EUR" ? value : "TRY";
 }
 
+function getFinanceProductCostTRY(productName?: string | null, categoryName?: string | null, rawBuyPrice?: any): number {
+  const numBuyPrice = rawBuyPrice ? Number(rawBuyPrice) : 0;
+  if (numBuyPrice <= 0) return 0;
+  const lowerName = (productName || "").trim().toLowerCase();
+  const lowerCat = (categoryName || "").trim().toLowerCase();
+  if (
+    lowerName.includes("yazılım") ||
+    lowerName.includes("yazilim") ||
+    lowerName.includes("repair") ||
+    lowerName.includes("cihaz kârı") ||
+    lowerName.includes("cihaz kari") ||
+    lowerName.includes("işçilik") ||
+    lowerName.includes("iscilik") ||
+    lowerName.includes("servis") ||
+    lowerName.includes("hizmet") ||
+    lowerCat.includes("hizmet") ||
+    lowerCat.includes("servis")
+  ) {
+    return 0;
+  }
+  return numBuyPrice;
+}
+
+function computeSaleRevenueAndProfitTRY(
+  sale: {
+    finalAmount?: any;
+    transaction?: { amount?: any; currency?: string | null } | null;
+    items?: {
+      quantity?: any;
+      unitPrice?: any;
+      product?: {
+        name?: string | null;
+        buyPrice?: any;
+        category?: { name?: string | null } | null;
+      } | null;
+    }[];
+  },
+  rates: { usd: number; eur: number }
+): { revenueTRY: number; profitTRY: number } {
+  const saleCurrency = toSupportedCurrency(sale.transaction?.currency);
+  const revenueTRY = convertTransactionAmount(
+    Number(sale.transaction?.amount ?? sale.finalAmount ?? 0),
+    saleCurrency,
+    rates
+  ).TRY;
+  if (revenueTRY <= 0 || !sale.items || sale.items.length === 0) {
+    return { revenueTRY: Math.max(0, revenueTRY), profitTRY: 0 };
+  }
+
+  const rawItemsSum = sale.items.reduce((sum, item) => {
+    const up = convertTransactionAmount(Number(item.unitPrice || 0), saleCurrency, rates).TRY;
+    return sum + up * Number(item.quantity || 1);
+  }, 0);
+
+  const isPlaceholderPricing = rawItemsSum > 0 && revenueTRY > 0 && rawItemsSum < revenueTRY * 0.5;
+  let profitTRY = 0;
+
+  for (const item of sale.items) {
+    const productName = item.product?.name || "Bilinmeyen Ürün";
+    const categoryName = item.product?.category?.name || "Kategorisiz";
+    const quantity = Number(item.quantity || 1);
+
+    let itemRevenue = 0;
+    if (isPlaceholderPricing) {
+      const itemShare = rawItemsSum > 0 ? ((Number(item.unitPrice || 0) * quantity) / rawItemsSum) : (1 / sale.items.length);
+      itemRevenue = revenueTRY * itemShare;
+    } else if (rawItemsSum > 0 && Math.abs(rawItemsSum - revenueTRY) > 0.01) {
+      const rawItemTotal = convertTransactionAmount(Number(item.unitPrice || 0), saleCurrency, rates).TRY * quantity;
+      itemRevenue = (rawItemTotal / rawItemsSum) * revenueTRY;
+    } else {
+      itemRevenue = convertTransactionAmount(Number(item.unitPrice || 0), saleCurrency, rates).TRY * quantity;
+    }
+
+    const unitCost = getFinanceProductCostTRY(productName, categoryName, item.product?.buyPrice);
+    const itemCost = unitCost * quantity;
+    profitTRY += Math.max(0, itemRevenue - itemCost);
+  }
+
+  return { revenueTRY, profitTRY };
+}
+
 async function convertToTry(amount: number, currency: string | undefined | null, shopId: string) {
   const rates = await getExchangeRates(shopId);
   return convertTransactionAmount(Number(amount) || 0, toSupportedCurrency(currency), rates).TRY;
@@ -25,12 +106,23 @@ async function convertToTry(amount: number, currency: string | undefined | null,
 export async function getTransactions(options: {
   accountId?: string;
   dailySessionId?: string;
+  monthKey?: string;
   page?: number;
   pageSize?: number;
   search?: string;
 } = {}) {
-  const { accountId, dailySessionId, page = 1, pageSize = 50, search } = options;
+  const { accountId, dailySessionId, monthKey, page = 1, pageSize = 50, search } = options;
   const skip = (page - 1) * pageSize;
+
+  let createdAtFilter: { gte: Date; lte: Date } | undefined;
+  const hasSearch = Boolean(search && search.trim().length > 0);
+  if (!hasSearch && monthKey && /^\d{4}-\d{2}$/.test(monthKey)) {
+    const [y, m] = monthKey.split("-").map(Number);
+    createdAtFilter = {
+      gte: new Date(y, m - 1, 1, 0, 0, 0, 0),
+      lte: new Date(y, m, 0, 23, 59, 59, 999),
+    };
+  }
 
   try {
     const shopId = await getShopId();
@@ -39,6 +131,7 @@ export async function getTransactions(options: {
         shopId,
         ...(accountId ? { financeAccountId: accountId } : {}),
         ...(dailySessionId ? { dailySessionId } : {}),
+        ...(createdAtFilter ? { createdAt: createdAtFilter } : {}),
         ...buildTransactionSearchWhere(search),
       },
       include: {
@@ -942,7 +1035,25 @@ export async function autoCloseMonth(data: {
           createdAt: { gte: monthStart, lte: monthEnd },
           finalAmount: { gt: 0 }
         },
-        select: { finalAmount: true, totalAmount: true, paymentMethod: true }
+        select: {
+          finalAmount: true,
+          totalAmount: true,
+          paymentMethod: true,
+          transaction: { select: { amount: true, currency: true } },
+          items: {
+            select: {
+              quantity: true,
+              unitPrice: true,
+              product: {
+                select: {
+                  name: true,
+                  buyPrice: true,
+                  category: { select: { name: true } }
+                }
+              }
+            }
+          }
+        }
       }),
       prisma.transaction.findMany({
         where: {
@@ -961,7 +1072,15 @@ export async function autoCloseMonth(data: {
     ]);
 
     // Calculate monthly statistics
-    const totalSales = monthSales.reduce((sum, s) => sum + Number(s.finalAmount || 0), 0);
+    let totalSales = 0;
+    let totalSalesProfit = 0;
+    for (const s of monthSales) {
+      const { revenueTRY, profitTRY } = computeSaleRevenueAndProfitTRY(s, rates);
+      totalSales += revenueTRY;
+      totalSalesProfit += profitTRY;
+    }
+    totalSales = Math.round(totalSales * 100) / 100;
+    totalSalesProfit = Math.round(totalSalesProfit * 100) / 100;
     
     let totalIncome = 0;
     let totalExpense = 0;
@@ -1017,10 +1136,11 @@ export async function autoCloseMonth(data: {
 
     const summaryNotes = [
       `📅 Dönem: 01 ${monthName} ${year} - ${monthEnd.getDate()} ${monthName} ${year}`,
-      `💰 Toplam Satış Hacmi: ₺${totalSales.toLocaleString("tr-TR", { minimumFractionDigits: 2 })} (${monthSales.length} adet işlem)`,
+      `💰 Net Satış (Ciro): ₺${totalSales.toLocaleString("tr-TR", { minimumFractionDigits: 2 })} (${monthSales.length} adet işlem)`,
+      `💵 Net Satış Kârı: ₺${totalSalesProfit.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}`,
       `📈 Toplam Gelir: ₺${totalIncome.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}`,
       `📉 Toplam Gider: ₺${totalExpense.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}${totalReturns > 0 ? ` (₺${totalReturns.toLocaleString("tr-TR")} İadeler dahil)` : ""}`,
-      `⚖️ Net Dönem Kârı / Hareketi: ₺${netPeriodBalance.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}`,
+      `⚖️ Kasa Net Hareketi: ₺${netPeriodBalance.toLocaleString("tr-TR", { minimumFractionDigits: 2 })}`,
       data.notes ? `\n📝 Not: ${data.notes}` : ""
     ].filter(Boolean).join("\n");
 
@@ -1265,7 +1385,7 @@ export async function getCashRegisterResetReport(options: {
 } = {}) {
   try {
     const shopId = await getShopId();
-    if (!shopId) return { resets: [], accounts: [], cumulative: { totalArchivedBalance: 0, totalIncome: 0, totalExpense: 0, netPocket: 0 } };
+    if (!shopId) return { resets: [], accounts: [], cumulative: { totalArchivedBalance: 0, totalIncome: 0, totalExpense: 0, netPocket: 0, totalSalesVolume: 0, totalSalesProfit: 0 } };
 
     let createdAtFilter: any = undefined;
 
@@ -1326,7 +1446,7 @@ export async function getCashRegisterResetReport(options: {
         const periodStart = new Date(year, month, 1, 0, 0, 0, 0);
         const periodEnd = new Date(year, month + 1, 0, 23, 59, 59, 999);
 
-        const [txs, salesAgg] = await Promise.all([
+        const [txs, monthSales] = await Promise.all([
           prisma.transaction.findMany({
             where: {
               shopId,
@@ -1335,10 +1455,29 @@ export async function getCashRegisterResetReport(options: {
             },
             select: { type: true, amount: true, currency: true, paymentMethod: true }
           }),
-          prisma.sale.aggregate({
-            where: { shopId, createdAt: { gte: periodStart, lte: periodEnd } },
-            _sum: { finalAmount: true },
-            _count: { _all: true }
+          prisma.sale.findMany({
+            where: {
+              shopId,
+              createdAt: { gte: periodStart, lte: periodEnd },
+              finalAmount: { gt: 0 }
+            },
+            select: {
+              finalAmount: true,
+              transaction: { select: { amount: true, currency: true } },
+              items: {
+                select: {
+                  quantity: true,
+                  unitPrice: true,
+                  product: {
+                    select: {
+                      name: true,
+                      buyPrice: true,
+                      category: { select: { name: true } }
+                    }
+                  }
+                }
+              }
+            }
           })
         ]);
 
@@ -1351,8 +1490,18 @@ export async function getCashRegisterResetReport(options: {
           else if (t.type === "EXPENSE") totalExpense += tryAmt;
         }
 
+        let salesVolume = 0;
+        let salesProfit = 0;
+        for (const s of monthSales) {
+          const { revenueTRY, profitTRY } = computeSaleRevenueAndProfitTRY(s, rates);
+          salesVolume += revenueTRY;
+          salesProfit += profitTRY;
+        }
+
         totalIncome = Math.round(totalIncome * 100) / 100;
         totalExpense = Math.round(totalExpense * 100) / 100;
+        salesVolume = Math.round(salesVolume * 100) / 100;
+        salesProfit = Math.round(salesProfit * 100) / 100;
 
         return {
           ...reset,
@@ -1362,8 +1511,9 @@ export async function getCashRegisterResetReport(options: {
             totalIncome,
             totalExpense,
             netMovement: Math.round((totalIncome - totalExpense) * 100) / 100,
-            salesVolume: Number(salesAgg._sum.finalAmount || 0),
-            salesCount: salesAgg._count._all,
+            salesVolume,
+            salesProfit,
+            salesCount: monthSales.length,
             txCount: txs.length
           }
         };
@@ -1376,8 +1526,10 @@ export async function getCashRegisterResetReport(options: {
         totalIncome: acc.totalIncome + Number(r.summary?.totalIncome || 0),
         totalExpense: acc.totalExpense + Number(r.summary?.totalExpense || 0),
         netPocket: acc.netPocket + Number(r.summary?.netMovement || 0),
+        totalSalesVolume: acc.totalSalesVolume + Number(r.summary?.salesVolume || 0),
+        totalSalesProfit: acc.totalSalesProfit + Number(r.summary?.salesProfit || 0),
       }),
-      { totalArchivedBalance: 0, totalIncome: 0, totalExpense: 0, netPocket: 0 }
+      { totalArchivedBalance: 0, totalIncome: 0, totalExpense: 0, netPocket: 0, totalSalesVolume: 0, totalSalesProfit: 0 }
     );
 
     return {
@@ -1388,11 +1540,13 @@ export async function getCashRegisterResetReport(options: {
         totalIncome: Math.round(cumulative.totalIncome * 100) / 100,
         totalExpense: Math.round(cumulative.totalExpense * 100) / 100,
         netPocket: Math.round(cumulative.netPocket * 100) / 100,
+        totalSalesVolume: Math.round(cumulative.totalSalesVolume * 100) / 100,
+        totalSalesProfit: Math.round(cumulative.totalSalesProfit * 100) / 100,
       }
     };
   } catch (error) {
     console.error("getCashRegisterResetReport error:", error);
-    return { resets: [], accounts: [], cumulative: { totalArchivedBalance: 0, totalIncome: 0, totalExpense: 0, netPocket: 0 } };
+    return { resets: [], accounts: [], cumulative: { totalArchivedBalance: 0, totalIncome: 0, totalExpense: 0, netPocket: 0, totalSalesVolume: 0, totalSalesProfit: 0 } };
   }
 }
 

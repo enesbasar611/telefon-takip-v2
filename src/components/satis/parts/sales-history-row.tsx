@@ -63,6 +63,18 @@ export function SalesHistoryRow({
     const isIncome = op.transactionType === "INCOME";
 
     const isFullyReturned = op.isReturned || op.status === "İADE EDİLDİ" || (op.amount === 0 && (op.type === "SALE" || !!op.saleId));
+    const displayProfit = (() => {
+        if (isFullyReturned || (op.type !== "SALE" && !op.saleId) || typeof op.profit !== "number") {
+            return null;
+        }
+        let profit = op.profit;
+        if (defaultCurrency === "USD" && rates) {
+            profit = profit / (rates.usd || 34.5);
+        } else if (defaultCurrency === "EUR" && rates) {
+            profit = profit / (rates.eur || 37.5);
+        }
+        return profit;
+    })();
 
     return (
         <tr
@@ -130,6 +142,11 @@ export function SalesHistoryRow({
                     )}>
                         {op.type === "EXPENSE" ? "-" : "+"}{displaySymbol}{displayAmount.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
+                    {displayProfit !== null && (
+                        <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            (Kâr: {displaySymbol}{displayProfit.toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                        </span>
+                    )}
                     <div className="flex items-center gap-1 opacity-70">
                         {isFullyReturned ? (
                             <Badge variant="outline" className="text-[9px] font-bold text-orange-500 border-orange-500/30 bg-orange-500/10">

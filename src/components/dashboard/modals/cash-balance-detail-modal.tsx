@@ -227,6 +227,20 @@ export function CashBalanceDetailModal({ isOpen, onClose }: CashBalanceDetailMod
                     <div className="text-base sm:text-xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight">
                       +{formatCurrency(data.monthInflow)}
                     </div>
+                    <div className="flex items-center justify-between gap-1.5 pt-0.5 border-t border-emerald-500/15">
+                      <span className="text-[10px] font-semibold text-muted-foreground">Aylık Net Kâr:</span>
+                      <span
+                        className={cn(
+                          "text-[11px] font-black tabular-nums",
+                          Number(data.monthNetProfit || 0) >= 0
+                            ? "text-cyan-600 dark:text-cyan-400"
+                            : "text-rose-500"
+                        )}
+                      >
+                        {Number(data.monthNetProfit || 0) >= 0 ? "+" : ""}
+                        {formatCurrency(Number(data.monthNetProfit || 0))}
+                      </span>
+                    </div>
                     <p className="text-[10px] text-emerald-600/80 dark:text-emerald-400/80 font-medium">
                       Ay başından beri {data.monthInflowCount} giriş işlemi
                     </p>

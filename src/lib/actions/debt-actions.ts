@@ -1520,3 +1520,180 @@ export async function refundCustomerBalance(data: {
     return { success: false, error: error?.message || "Emanet iadesi başarısız oldu." };
   }
 }
+
+export async function deleteVeresiyeCustomers(data: {
+  customerIds: string[];
+  stockMode: "RESTORE_STOCK" | "KEEP_SOLD";
+  balanceMode: "NONE" | "FULL" | "MANUAL";
+  manualAmountTRY?: number;
+  accountId?: string;
+  usdRate?: number;
+}) {
+  try {
+    const shopId = await getShopId();
+    const userId = await getUserId();
+    if (!shopId) return { success: false, error: "Dükkan bilgisi bulunamadı." };
+
+    const uniqueCustomerIds = Array.from(new Set((data.customerIds || []).filter(Boolean)));
+    if (uniqueCustomerIds.length === 0) {
+      return { success: false, error: "Silinecek müşteri seçilmedi." };
+    }
+
+    const safeUsdRate = Number(data.usdRate) > 0 ? Number(data.usdRate) : 35;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const debts = await tx.debt.findMany({
+        where: { shopId, customerId: { in: uniqueCustomerIds } },
+        include: {
+          customer: { select: { id: true, name: true } },
+          sale: {
+            include: {
+              items: true,
+            },
+          },
+        },
+      });
+
+      const debtIds = debts.map((d) => d.id);
+      const saleIds = Array.from(new Set(debts.map((d) => d.saleId).filter((id): id is string => Boolean(id))));
+      const customerNames = Array.from(new Set(debts.map((d) => d.customer?.name).filter(Boolean))).join(", ");
+
+      let totalRemainingTRY = 0;
+      for (const d of debts) {
+        if (d.isPaid) continue;
+        const rem = Math.max(0, Number(d.remainingAmount || 0));
+        if (rem <= 0) continue;
+        totalRemainingTRY += d.currency === "USD" ? rem * safeUsdRate : rem;
+      }
+      totalRemainingTRY = Math.round(totalRemainingTRY * 100) / 100;
+
+      let creditAmountTRY = 0;
+      if (data.balanceMode === "FULL") {
+        creditAmountTRY = totalRemainingTRY;
+      } else if (data.balanceMode === "MANUAL") {
+        creditAmountTRY = Math.max(0, Math.round(Number(data.manualAmountTRY || 0) * 100) / 100);
+      }
+
+      if (data.stockMode === "RESTORE_STOCK" && saleIds.length > 0) {
+        const productRestores = new Map<string, number>();
+        for (const d of debts) {
+          if (!d.sale?.items?.length) continue;
+          for (const item of d.sale.items) {
+            if (!item.productId || item.quantity <= 0) continue;
+            productRestores.set(item.productId, (productRestores.get(item.productId) || 0) + item.quantity);
+          }
+        }
+
+        for (const [productId, qty] of Array.from(productRestores.entries())) {
+          await tx.product.update({
+            where: { id: productId },
+            data: { stock: { increment: qty } },
+          });
+          await tx.inventoryLog.create({
+            data: {
+              productId,
+              shopId,
+              userId,
+              type: "RETURN",
+              quantity: qty,
+              notes: `Veresiye silme - stok iadesi (${customerNames || "Müşteri"})`,
+            },
+          });
+        }
+
+        await tx.inventoryMovement.deleteMany({
+          where: { shopId, saleId: { in: saleIds } },
+        });
+        await tx.saleItem.deleteMany({
+          where: { shopId, saleId: { in: saleIds } },
+        });
+        await tx.transaction.deleteMany({
+          where: { shopId, saleId: { in: saleIds }, paymentMethod: "DEBT" },
+        });
+        await tx.sale.updateMany({
+          where: { shopId, id: { in: saleIds } },
+          data: { finalAmount: 0, totalAmount: 0 },
+        });
+      }
+
+      if (debtIds.length > 0) {
+        await tx.transaction.updateMany({
+          where: { shopId, debtId: { in: debtIds } },
+          data: { debtId: null },
+        });
+        await tx.inventoryMovement.updateMany({
+          where: { shopId, debtId: { in: debtIds } },
+          data: { debtId: null },
+        });
+        await tx.debt.deleteMany({
+          where: { shopId, id: { in: debtIds } },
+        });
+      }
+
+      if (creditAmountTRY > 0) {
+        let targetAccountId = data.accountId;
+        if (!targetAccountId) {
+          const fallbackAccount = await tx.financeAccount.findFirst({
+            where: { shopId, isActive: true },
+            orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+          });
+          targetAccountId = fallbackAccount?.id;
+        }
+
+        if (targetAccountId) {
+          const updatedAccount = await tx.financeAccount.update({
+            where: { id: targetAccountId },
+            data: {
+              balance: { increment: creditAmountTRY },
+              availableBalance: { increment: creditAmountTRY },
+            },
+          });
+
+          await tx.transaction.create({
+            data: {
+              type: "INCOME",
+              amount: creditAmountTRY,
+              currency: "TRY",
+              description: `Veresiye Silme - Kasa Aktarımı (${customerNames || `${uniqueCustomerIds.length} Müşteri`})`,
+              paymentMethod: updatedAccount.type === "BANK" ? "TRANSFER" : updatedAccount.type === "POS" ? "CARD" : "CASH",
+              financeAccountId: targetAccountId,
+              userId,
+              shopId,
+              customerId: uniqueCustomerIds.length === 1 ? uniqueCustomerIds[0] : null,
+              category: "Tahsilat",
+            },
+          });
+        }
+      }
+
+      return {
+        deletedDebtCount: debtIds.length,
+        customerCount: uniqueCustomerIds.length,
+        customerNames,
+        totalRemainingTRY,
+        creditAmountTRY,
+      };
+    });
+
+    revalidatePath("/veresiye");
+    revalidatePath("/stok");
+    revalidatePath("/satis/kasa");
+    revalidatePath("/satis/gecmis");
+    revalidatePath("/raporlar");
+    revalidateTag(`dashboard-${shopId}`);
+
+    await recordAuditLog({
+      action: "DELETE",
+      entityType: "FINANCE",
+      entityId: uniqueCustomerIds.join(","),
+      entityName: result.customerNames || `${result.customerCount} Müşteri`,
+      message: `${result.customerCount} veresiye müşterisi silindi (${result.deletedDebtCount} borç kaydı). Stok: ${data.stockMode}, Kasa Aktarımı: ₺${result.creditAmountTRY.toLocaleString("tr-TR")}`,
+      details: { ...data, ...result },
+    });
+
+    return { success: true, ...result };
+  } catch (error: any) {
+    console.error("deleteVeresiyeCustomers error:", error);
+    return { success: false, error: error?.message || "Veresiye müşterileri silinemedi." };
+  }
+}
