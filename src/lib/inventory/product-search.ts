@@ -6,29 +6,15 @@ function escapeSqlLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
 
-const COMBINED_PRODUCT_SEARCH_SQL = Prisma.raw(`
+function escapeSqlRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const NORMALIZE_SQL = (expr: string) => `
   REPLACE(
     LOWER(
       TRANSLATE(
-        COALESCE(p."name", '') || ' ' ||
-        COALESCE(p."sku", '') || ' ' ||
-        COALESCE(p."barcode", '') || ' ' ||
-        COALESCE(p."description", '') || ' ' ||
-        COALESCE(c."name", '') || ' ' ||
-        COALESCE(p."attributes"->>'compatibility', '') || ' ' ||
-        COALESCE(p."attributes"->>'compatibleModels', '') || ' ' ||
-        COALESCE(p."attributes"->>'uyumluModeller', '') || ' ' ||
-        COALESCE(p."attributes"->>'uyumlu_modeller', '') || ' ' ||
-        COALESCE(p."attributes"->>'uyumluluk', '') || ' ' ||
-        COALESCE(p."attributes"->>'models', '') || ' ' ||
-        COALESCE(p."attributes"->>'oemNo', '') || ' ' ||
-        COALESCE(p."attributes"->>'brand', '') || ' ' ||
-        COALESCE(p."attributes"->>'deviceBrand', '') || ' ' ||
-        COALESCE(p."attributes"->>'deviceModel', '') || ' ' ||
-        COALESCE(p."attributes"->>'model', '') || ' ' ||
-        COALESCE(p."attributes"->>'color', '') || ' ' ||
-        COALESCE(p."attributes"->>'capacity', '') || ' ' ||
-        COALESCE(p."attributes"->>'quality', ''),
+        ${expr},
         'İIıĞÜŞÖÇğüşöç',
         'iiigusocgusoc'
       )
@@ -36,7 +22,53 @@ const COMBINED_PRODUCT_SEARCH_SQL = Prisma.raw(`
     chr(775),
     ''
   )
-`);
+`;
+
+const TEXT_ONLY_PRODUCT_SEARCH_SQL = Prisma.raw(
+  NORMALIZE_SQL(`
+    COALESCE(p."name", '') || ' ' ||
+    COALESCE(p."description", '') || ' ' ||
+    COALESCE(c."name", '') || ' ' ||
+    COALESCE(p."attributes"->>'compatibility', '') || ' ' ||
+    COALESCE(p."attributes"->>'compatibleModels', '') || ' ' ||
+    COALESCE(p."attributes"->>'uyumluModeller', '') || ' ' ||
+    COALESCE(p."attributes"->>'uyumlu_modeller', '') || ' ' ||
+    COALESCE(p."attributes"->>'uyumluluk', '') || ' ' ||
+    COALESCE(p."attributes"->>'models', '') || ' ' ||
+    COALESCE(p."attributes"->>'oemNo', '') || ' ' ||
+    COALESCE(p."attributes"->>'brand', '') || ' ' ||
+    COALESCE(p."attributes"->>'deviceBrand', '') || ' ' ||
+    COALESCE(p."attributes"->>'deviceModel', '') || ' ' ||
+    COALESCE(p."attributes"->>'model', '') || ' ' ||
+    COALESCE(p."attributes"->>'color', '') || ' ' ||
+    COALESCE(p."attributes"->>'capacity', '') || ' ' ||
+    COALESCE(p."attributes"->>'quality', '')
+  `)
+);
+
+const ALL_FIELDS_PRODUCT_SEARCH_SQL = Prisma.raw(
+  NORMALIZE_SQL(`
+    COALESCE(p."name", '') || ' ' ||
+    COALESCE(p."sku", '') || ' ' ||
+    COALESCE(p."barcode", '') || ' ' ||
+    COALESCE(p."description", '') || ' ' ||
+    COALESCE(c."name", '') || ' ' ||
+    COALESCE(p."attributes"->>'compatibility', '') || ' ' ||
+    COALESCE(p."attributes"->>'compatibleModels', '') || ' ' ||
+    COALESCE(p."attributes"->>'uyumluModeller', '') || ' ' ||
+    COALESCE(p."attributes"->>'uyumlu_modeller', '') || ' ' ||
+    COALESCE(p."attributes"->>'uyumluluk', '') || ' ' ||
+    COALESCE(p."attributes"->>'models', '') || ' ' ||
+    COALESCE(p."attributes"->>'oemNo', '') || ' ' ||
+    COALESCE(p."attributes"->>'brand', '') || ' ' ||
+    COALESCE(p."attributes"->>'deviceBrand', '') || ' ' ||
+    COALESCE(p."attributes"->>'deviceModel', '') || ' ' ||
+    COALESCE(p."attributes"->>'model', '') || ' ' ||
+    COALESCE(p."attributes"->>'color', '') || ' ' ||
+    COALESCE(p."attributes"->>'capacity', '') || ' ' ||
+    COALESCE(p."attributes"->>'quality', '')
+  `)
+);
 
 export function buildTurkishProductQueryVariants(rawQuery: string, minLength = 1): string[] {
   const rawTrimmed = rawQuery.trim();
@@ -72,10 +104,47 @@ export async function findProductIdsMatchingQuery(
   const tokens = normQuery.split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return [];
 
-  const tokenClauses = tokens.map((token) => {
-    const pattern = `%${escapeSqlLikePattern(token)}%`;
-    return Prisma.sql`${COMBINED_PRODUCT_SEARCH_SQL} LIKE ${pattern} ESCAPE '\\'`;
-  });
+  // 1. Tam ifade kontrolü (name, uyumluModeller, sku, barcode vb.)
+  const fullPhrasePattern = `%${escapeSqlLikePattern(normQuery)}%`;
+  const fullPhraseClause = Prisma.sql`${ALL_FIELDS_PRODUCT_SEARCH_SQL} LIKE ${fullPhrasePattern} ESCAPE '\\'`;
+
+  let matchClause: Prisma.Sql = fullPhraseClause;
+
+  if (tokens.length > 1) {
+    // 2. Çok kelimeli aramada:
+    // - Boşluksuz birleşik eşleşme (örn. "smart 6" -> "smart6", ancak "smart60" değil)
+    // - Veya SKU/barkod hariç metin alanlarında tüm kelimelerin AND ile eşleşmesi
+    //   ve rakam/tek-karakter tokenlarda kelime/rakam sınırı uygulanması (6 -> hot60i veya 566 ile eşleşmez)
+    const compactQuery = normQuery.replace(/[\s\-_./]+/g, "");
+    const compactRegex = /\d$/.test(compactQuery)
+      ? `${escapeSqlRegex(compactQuery)}([^0-9]|$)`
+      : escapeSqlRegex(compactQuery);
+
+    const tokenClauses = tokens.map((token) => {
+      if (/^\d+$/.test(token)) {
+        const regexPattern = `(^|[^0-9])${escapeSqlRegex(token)}([^0-9]|$)`;
+        return Prisma.sql`${TEXT_ONLY_PRODUCT_SEARCH_SQL} ~ ${regexPattern}`;
+      }
+      if (token.length === 1) {
+        const regexPattern = `(^|[^a-z0-9])${escapeSqlRegex(token)}([^a-z0-9]|$)`;
+        return Prisma.sql`${TEXT_ONLY_PRODUCT_SEARCH_SQL} ~ ${regexPattern}`;
+      }
+      const pattern = `%${escapeSqlLikePattern(token)}%`;
+      return Prisma.sql`${TEXT_ONLY_PRODUCT_SEARCH_SQL} LIKE ${pattern} ESCAPE '\\'`;
+    });
+
+    const tokensAndClause = Prisma.sql`(${Prisma.join(tokenClauses, " AND ")})`;
+
+    if (compactQuery.length >= 3) {
+      const compactClause = Prisma.sql`REGEXP_REPLACE(${TEXT_ONLY_PRODUCT_SEARCH_SQL}, '[\\s\\-_./]+', '', 'g') ~ ${compactRegex}`;
+      matchClause = Prisma.sql`(${fullPhraseClause} OR ${compactClause} OR ${tokensAndClause})`;
+    } else {
+      matchClause = Prisma.sql`(${fullPhraseClause} OR ${tokensAndClause})`;
+    }
+  } else if (/^\d+$/.test(tokens[0])) {
+    const regexPattern = `(^|[^0-9])${escapeSqlRegex(tokens[0])}([^0-9]|$)`;
+    matchClause = Prisma.sql`(${fullPhraseClause} OR ${TEXT_ONLY_PRODUCT_SEARCH_SQL} ~ ${regexPattern})`;
+  }
 
   const deletedClause = includeDeleted ? Prisma.empty : Prisma.sql`AND p."isDeleted" = false`;
 
@@ -85,7 +154,7 @@ export async function findProductIdsMatchingQuery(
     LEFT JOIN "Category" c ON c."id" = p."categoryId"
     WHERE p."shopId" = ${shopId}
       ${deletedClause}
-      AND ${Prisma.join(tokenClauses, " AND ")}
+      AND ${matchClause}
     ORDER BY p."createdAt" DESC
   `);
 

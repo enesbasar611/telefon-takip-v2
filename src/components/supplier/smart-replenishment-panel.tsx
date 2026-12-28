@@ -151,7 +151,7 @@ function ReplenishmentRow({
                 {/* Product info */}
                 <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-0.5">
-                        <p className="text-sm font-medium text-foreground truncate">
+                        <p title={item.productName} className={cn("text-sm font-medium text-foreground", expanded ? "whitespace-normal break-words" : "truncate")}>
                             {item.productName}
                         </p>
                         <PriorityPill level={item.priorityLevel} />

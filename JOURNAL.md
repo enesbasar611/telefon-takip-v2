@@ -3212,3 +3212,19 @@ ArayÃ¼zdeki "..." sorunu ve bayilerin kayÄ±t sÄ±rasÄ±nda "asÄ±lÄ± ka
         - [`raporlar-client.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/reports/raporlar-client.tsx): `Kategori Performansı (Bu Ay)` kartındaki `.slice(0, 5)` sınırı kaldırılarak tüm kategoriler kaydırılabilir alanda (`N Kategori` rozetiyle) listelendi.
         - [`sales-history-report-panel.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/satis/sales-history-report-panel.tsx): `Kategori Bazlı Gelir Dağılımı` listesinin yüksekliği artırıldı (`max-h-[340px]`) ve başlığa toplam kategori sayısı rozeti eklendi.
     - **Doğrulama**: `npx tsc --noEmit` 0 hata ile geçti.
+
+- **2026-12-28 - Akıllı Stok Yenileme Kartında Tam Ürün Adı Gösterimi (Hover + Mobil Tıklama)**:
+    - **Kullanıcı Talebi**: `/stok` sayfasındaki **Akıllı Stok Yenileme** kartında uzun ürün isimlerinin üzerine gelince (hover) ve mobilde üzerine tıklayıp kartı açınca tam adının görünmesi.
+    - **Uygulanan Çözüm**:
+        - [`smart-replenishment-panel.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/supplier/smart-replenishment-panel.tsx): Ürün başlığına masaüstü hover için `title={item.productName}` eklendi ve kart tıklandığında (`expanded === true`) `truncate` kaldırılarak `whitespace-normal break-words` ile tam ürün adının sarılıp okunması sağlandı.
+    - **Doğrulama**: `npx tsc --noEmit` 0 hata ile geçti.
+
+- **2026-12-28 - Stok Arama Hassasiyeti (Tam İfade Önceliği, SKU/Barkod İzolasyonu ve Rakam Sınır Eşleşmesi)**:
+    - **Kullanıcı Talebi**:
+        1. Stok aramasında `smart 6` gibi çok kelimeli sorgular bölünmeden önce tam ifade olarak ürün adı, uyumlu modeller ve SKU içinde aranması.
+        2. Çok kelimeli aramada kelimelerin `AND` ile bağlanması ve `6` gibi sayısal/tek haneli değerlerin SKU içinde veya `hot60i` / `566` gibi alakasız sayıların içinde değil, yalnızca kelime/rakam sınırıyla (`(^|[^0-9])6([^0-9]|$)`) eşleşmesi.
+    - **Uygulanan Çözüm**:
+        - [`product-search.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/inventory/product-search.ts):
+          - Arama SQL'i `ALL_FIELDS_PRODUCT_SEARCH_SQL` (ad, SKU, barkod, açıklama, kategori, uyumlu modeller) ve `TEXT_ONLY_PRODUCT_SEARCH_SQL` (SKU ve barkod hariç metin alanları) olarak ikiye ayrıldı.
+          - `findProductIdsMatchingQuery` içinde önce tam ifade (`%normQuery%`) `ALL_FIELDS_PRODUCT_SEARCH_SQL` üzerinde arandı; çok kelimeli sorgularda ise `TEXT_ONLY_PRODUCT_SEARCH_SQL` üzerinde boşluksuz sınır eşleşmesi (`smart6` -> `smart60` hariç) ve her kelime için `AND` + sayısal/tek karakter tokenlarda PostgreSQL sınır regex'i (`~`) uygulandı.
+    - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata (exit code 0) ile geçti.
