@@ -635,14 +635,17 @@ export function RaporlarClient({
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 sm:gap-5">
                 {/* Kategori Bazlı Ciro & Kâr */}
                 <Card className="rounded-2xl sm:rounded-3xl bg-card/70 backdrop-blur-xl border-border/50 shadow-sm">
-                    <CardHeader className="p-4 sm:p-5 pb-2 border-b border-border/40">
+                    <CardHeader className="p-4 sm:p-5 pb-2 border-b border-border/40 flex flex-row items-center justify-between">
                         <CardTitle className="text-sm sm:text-base font-bold uppercase tracking-tight flex items-center gap-2">
                             <Layers className="h-4 w-4 text-indigo-500" />
                             Kategori Performansı (Bu Ay)
                         </CardTitle>
+                        <Badge variant="outline" className="text-[10px] font-bold">
+                            {comparisonReport?.topCategories?.length || 0} Kategori
+                        </Badge>
                     </CardHeader>
-                    <CardContent className="p-4 sm:p-5 space-y-2.5">
-                        {(comparisonReport?.topCategories || []).slice(0, 5).map((cat, idx) => (
+                    <CardContent className="p-4 sm:p-5 space-y-2.5 max-h-[320px] overflow-y-auto custom-scrollbar">
+                        {(comparisonReport?.topCategories || []).map((cat, idx) => (
                             <div key={idx} className="space-y-1">
                                 <div className="flex items-center justify-between text-xs">
                                     <span className="font-semibold text-foreground truncate pr-2">{cat.name}</span>

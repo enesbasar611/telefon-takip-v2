@@ -167,8 +167,12 @@ export function SalesHistoryReportPanel({
             if (params.filterType === "date") {
                 queryOptions.startDate = params.dateStart;
                 queryOptions.endDate = params.dateEnd;
-            } else if (params.filterType === "product" || params.filterType === "category") {
+            } else if (params.filterType === "product") {
                 queryOptions.searchTerm = params.filterValue;
+                queryOptions.startDate = current.start;
+                queryOptions.endDate = current.end;
+            } else if (params.filterType === "category") {
+                queryOptions.categoryName = params.filterValue;
                 queryOptions.startDate = current.start;
                 queryOptions.endDate = current.end;
             } else if (params.filterType === "payment") {
@@ -798,14 +802,19 @@ export function SalesHistoryReportPanel({
 
                 {/* Category Share */}
                 <Card className="rounded-2xl border-border/60 bg-card/70 backdrop-blur-md shadow-sm">
-                    <CardHeader className="p-4 sm:p-5 border-b border-border/40">
-                        <CardTitle className="text-base font-bold">Kategori Bazlı Gelir Dağılımı</CardTitle>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                            Cironun kategorilere göre dağılımı. Kategorilere tıklayarak ürün satışlarını filtreleyin.
-                        </p>
+                    <CardHeader className="p-4 sm:p-5 border-b border-border/40 flex flex-row items-center justify-between gap-2">
+                        <div>
+                            <CardTitle className="text-base font-bold">Kategori Bazlı Gelir Dağılımı</CardTitle>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                                Cironun kategorilere göre dağılımı. Kategorilere tıklayarak ürün satışlarını filtreleyin.
+                            </p>
+                        </div>
+                        <Badge variant="outline" className="text-[10px] font-bold shrink-0">
+                            {report.topCategories?.length || 0} Kategori
+                        </Badge>
                     </CardHeader>
                     <CardContent className="p-4 sm:p-5">
-                        <div className="space-y-3 max-h-[220px] overflow-y-auto pr-1">
+                        <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1 custom-scrollbar">
                             {report.topCategories?.map((cat, idx) => (
                                 <button
                                     key={cat.name}

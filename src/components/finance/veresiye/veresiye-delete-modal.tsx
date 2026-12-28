@@ -161,9 +161,13 @@ export function VeresiyeDeleteModal({
                             )}
                         </div>
 
-                        <div className="flex flex-wrap gap-1.5 pt-1 border-t border-rose-500/15 max-h-24 overflow-y-auto">
+                        <div className="flex flex-wrap gap-1.5 pt-2 border-t border-rose-500/15 max-h-28 overflow-y-auto">
                             {customers.map((c) => (
-                                <Badge key={c.customerId} variant="secondary" className="text-[10px] font-semibold bg-background/80">
+                                <Badge
+                                    key={c.customerId}
+                                    variant="outline"
+                                    className="text-[11px] font-bold bg-background text-foreground border-border/70 px-2.5 py-0.5"
+                                >
                                     {c.name}
                                 </Badge>
                             ))}

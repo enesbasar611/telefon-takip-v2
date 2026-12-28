@@ -3191,3 +3191,24 @@ ArayÃ¼zdeki "..." sorunu ve bayilerin kayÄ±t sÄ±rasÄ±nda "asÄ±lÄ± ka
            - Çoklu seçim yapıldığında üst çubuğa **Seçilenleri Sil (N)** butonu eklendi.
            - Müşteri kartının üç nokta (`⋮`) menüsüne tekli silme için **Veresiyeden Sil** seçeneği eklendi.
     - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata (exit code 0) ile geçti.
+
+- **2026-12-28 - Veresiye Silme Modalı Müşteri İsim Görünürlüğü ve Satış Arşivi Kategori Bazlı Satış Filtresi Düzeltmesi**:
+    - **Kullanıcı Talebi**:
+        1. Veresiye silme modalında seçilen müşteri isimlerinin koyu temada görünmemesi sorununun giderilmesi.
+        2. `/satis/gecmis` sayfasında **Kategori Bazlı Gelir Dağılımı** üzerinden bir kategoriye tıklandığında o kategoriye ait satış kayıtlarının listelenmesi.
+        3. Bir ürünün kategorisi değiştirildiğinde (örn. `LCD / Ekran` -> `Ekranlar > Xiaomi`) o ürüne ait satışların otomatik olarak yeni kategoriye yansıması.
+    - **Uygulanan Çözüm**:
+        1. **Müşteri İsim Kontrastı ([`veresiye-delete-modal.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/finance/veresiye/veresiye-delete-modal.tsx))**:
+           - Müşteri rozetlerine yüksek kontrastlı `bg-background text-foreground border-border/70` stilleri uygulandı.
+        2. **Kategori Bazlı Satış Listeleme ([`activity-actions.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/actions/activity-actions.ts), [`sales-history-report-panel.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/satis/sales-history-report-panel.tsx))**:
+           - `getUnifiedHistory` içinde `categoryName` parametresi ve hem `SALE` hem `ALL` arama sorgularında `product.category.name` filtresi eklendi; `openDrilldown` kategori tıklamalarında `categoryName` ile sorgu atacak şekilde güncellendi.
+        3. **Kategori Değişikliği Sonrası Otomatik Yenileme ([`product-actions.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/actions/product-actions.ts))**:
+           - Raporlama zaten satış kalemlerini canlı ürün kategorisi üzerinden hesapladığı için ürün kategorisi değiştiğinde geçmiş satışlar otomatik olarak yeni kategoriye geçer; önbelleğin anında güncellenmesi için `updateProduct` içine `revalidatePath("/satis/gecmis")` ve `revalidatePath("/raporlar")` eklendi.
+    - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata ile geçti.
+
+- **2026-12-28 - Satış Yapılan Tüm Kategorilerin Listelenmesi**:
+    - **Kullanıcı Talebi**: Rapor ve satış geçmişi ekranlarında yalnızca ilk birkaç kategorinin değil, satış yapılan tüm kategorilerin görünmesi.
+    - **Uygulanan Çözüm**:
+        - [`raporlar-client.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/reports/raporlar-client.tsx): `Kategori Performansı (Bu Ay)` kartındaki `.slice(0, 5)` sınırı kaldırılarak tüm kategoriler kaydırılabilir alanda (`N Kategori` rozetiyle) listelendi.
+        - [`sales-history-report-panel.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/satis/sales-history-report-panel.tsx): `Kategori Bazlı Gelir Dağılımı` listesinin yüksekliği artırıldı (`max-h-[340px]`) ve başlığa toplam kategori sayısı rozeti eklendi.
+    - **Doğrulama**: `npx tsc --noEmit` 0 hata ile geçti.

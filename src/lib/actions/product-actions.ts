@@ -740,6 +740,8 @@ export async function updateProduct(id: string, rawData: Partial<z.infer<typeof 
     }
 
     revalidatePath("/stok");
+    revalidatePath("/satis/gecmis");
+    revalidatePath("/raporlar");
     revalidateTag(`dashboard-${shopId}`);
     revalidateTag(`products-${shopId}`);
     revalidateSmartReplenishment(shopId);
@@ -794,6 +796,8 @@ export async function applyBulkAIUpdates(updates: any[]) {
     );
 
     revalidatePath("/stok");
+    revalidatePath("/satis/gecmis");
+    revalidatePath("/raporlar");
     revalidateTag(`dashboard-${shopId}`);
     revalidateTag(`products-${shopId}`);
     revalidateSmartReplenishment(shopId);
@@ -847,6 +851,8 @@ export async function addInventoryStock(productId: string, quantity: number, not
     });
 
     revalidatePath("/stok");
+    revalidatePath("/satis/gecmis");
+    revalidatePath("/raporlar");
     revalidateTag(`dashboard-${shopId}`);
     revalidateTag(`products-${shopId}`);
     revalidateSmartReplenishment(shopId);
@@ -1926,6 +1932,8 @@ export async function bulkCreateAIInventory(nodes: any[]) {
     });
 
     revalidatePath("/stok");
+    revalidatePath("/satis/gecmis");
+    revalidatePath("/raporlar");
     revalidateTag(`dashboard-${shopId}`);
     revalidateTag(`products-${shopId}`);
     revalidateSmartReplenishment(shopId);

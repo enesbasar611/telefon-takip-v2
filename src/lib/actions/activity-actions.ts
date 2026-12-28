@@ -198,10 +198,11 @@ export async function getUnifiedHistory(options: {
     endDate?: string | Date;
     paymentMethod?: string;
     staffId?: string;
+    categoryName?: string;
 } = {}) {
     try {
         const shopId = await getShopId();
-        const { page = 1, pageSize = 20, searchTerm = "", typeFilter = "ALL", dateRange = "ALL", startDate, endDate, paymentMethod, staffId } = options;
+        const { page = 1, pageSize = 20, searchTerm = "", typeFilter = "ALL", dateRange = "ALL", startDate, endDate, paymentMethod, staffId, categoryName } = options;
         const skip = (page - 1) * pageSize;
 
         const now = new Date();
@@ -248,6 +249,7 @@ export async function getUnifiedHistory(options: {
                         { items: { some: { product: { barcode: { contains: q, mode: "insensitive" } } } } },
                         { items: { some: { product: { sku: { contains: q, mode: "insensitive" } } } } },
                         { items: { some: { product: { description: { contains: q, mode: "insensitive" } } } } },
+                        { items: { some: { product: { category: { name: { contains: q, mode: "insensitive" } } } } } },
                         { transaction: { description: { contains: q, mode: "insensitive" } } },
                         { transaction: { category: { contains: q, mode: "insensitive" } } },
                         { user: { name: { contains: q, mode: "insensitive" } } }
@@ -262,6 +264,19 @@ export async function getUnifiedHistory(options: {
 
             if (staffId && staffId !== "ALL") {
                 saleWhere.userId = staffId;
+            }
+
+            if (categoryName && categoryName.trim()) {
+                const catTrimmed = categoryName.trim();
+                saleWhere.items = {
+                    some: {
+                        product: {
+                            category: {
+                                name: { equals: catTrimmed, mode: "insensitive" },
+                            },
+                        },
+                    },
+                };
             }
 
             const [total, sales, rates] = await Promise.all([
@@ -408,6 +423,7 @@ export async function getUnifiedHistory(options: {
                     { sale: { items: { some: { product: { barcode: { contains: q, mode: "insensitive" } } } } } },
                     { sale: { items: { some: { product: { sku: { contains: q, mode: "insensitive" } } } } } },
                     { sale: { items: { some: { product: { description: { contains: q, mode: "insensitive" } } } } } },
+                    { sale: { items: { some: { product: { category: { name: { contains: q, mode: "insensitive" } } } } } } },
                     { debt: { notes: { contains: q, mode: "insensitive" } } },
                     { debt: { description: { contains: q, mode: "insensitive" } } }
                 );
