@@ -3157,6 +3157,17 @@ ArayÃ¼zdeki "..." sorunu ve bayilerin kayÄ±t sÄ±rasÄ±nda "asÄ±lÄ± ka
            - Arama kutusuna yazı yazıldığında hem sunucu sorgusunda hem istemci filtresinde tarih/ay kısıtı otomatik kaldırılarak tüm aylardaki eşleşen hareketlerin (`Tüm aylarda aranıyor` rozeti ile) listelenmesi sağlandı.
     - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata (exit code 0) ile geçti.
 
+- **2026-12-30 - Satış Arşivi Kategori Filtresi ve Satış Adedi Gösterimi**:
+    - **Kullanıcı Talebi**: `/satis/gecmis` sayfasındaki satış arşivinde filtrelemelere kategorilerin eklenmesi ve yanlarında o kategorideki satış adedinin (örn. `Genel Yazılım (30)`) görünmesi.
+    - **Uygulanan Çözüm**:
+        1. **Sunucu Tarafı Kategori Sayımı & Filtresi ([`activity-actions.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/actions/activity-actions.ts))**:
+           - `getSalesHistoryReport` içindeki `topCategories` listesine her kategorideki benzersiz satış adedini tutan `saleCount` alanı eklendi.
+           - `getUnifiedHistory` içinde `categoryName` filtresi hem `SALE` hem `ALL` (Transaction) dallarında desteklendi.
+        2. **Kategori Seçici Arayüzü ([`sales-history-client.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/satis/sales-history-client.tsx))**:
+           - Ödeme Tipi ve Personel filtrelerinin yanına `Tüm Kategoriler` seçicisi eklendi; her kategori `Kategori Adı (Adet)` formatında listelendi.
+           - Seçilen kategori hem listeleme sorgusuna hem Excel dışa aktarma sorgusuna bağlandı ve `Temizle` butonuyla sıfırlanması sağlandı.
+    - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata ile geçti.
+
 - **2026-12-28 - Raporlar & Analizler Sayfası (Bu Ay vs Geçen Ay Yönetici Özeti ve Detaylı Kıyaslama)**:
     - **Kullanıcı Talebi**:
         1. `Raporlar & Analizler` (`/raporlar`) sayfasının ilk bakışta daha kapsamlı ve bilgilendirici hale getirilmesi.
@@ -3191,6 +3202,17 @@ ArayÃ¼zdeki "..." sorunu ve bayilerin kayÄ±t sÄ±rasÄ±nda "asÄ±lÄ± ka
            - Çoklu seçim yapıldığında üst çubuğa **Seçilenleri Sil (N)** butonu eklendi.
            - Müşteri kartının üç nokta (`⋮`) menüsüne tekli silme için **Veresiyeden Sil** seçeneği eklendi.
     - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata (exit code 0) ile geçti.
+
+- **2026-12-30 - Satış Arşivi Kategori Filtresi ve Satış Adedi Gösterimi**:
+    - **Kullanıcı Talebi**: `/satis/gecmis` sayfasındaki satış arşivinde filtrelemelere kategorilerin eklenmesi ve yanlarında o kategorideki satış adedinin (örn. `Genel Yazılım (30)`) görünmesi.
+    - **Uygulanan Çözüm**:
+        1. **Sunucu Tarafı Kategori Sayımı & Filtresi ([`activity-actions.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/actions/activity-actions.ts))**:
+           - `getSalesHistoryReport` içindeki `topCategories` listesine her kategorideki benzersiz satış adedini tutan `saleCount` alanı eklendi.
+           - `getUnifiedHistory` içinde `categoryName` filtresi hem `SALE` hem `ALL` (Transaction) dallarında desteklendi.
+        2. **Kategori Seçici Arayüzü ([`sales-history-client.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/satis/sales-history-client.tsx))**:
+           - Ödeme Tipi ve Personel filtrelerinin yanına `Tüm Kategoriler` seçicisi eklendi; her kategori `Kategori Adı (Adet)` formatında listelendi.
+           - Seçilen kategori hem listeleme sorgusuna hem Excel dışa aktarma sorgusuna bağlandı ve `Temizle` butonuyla sıfırlanması sağlandı.
+    - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata ile geçti.
 
 - **2026-12-28 - Veresiye Silme Modalı Müşteri İsim Görünürlüğü ve Satış Arşivi Kategori Bazlı Satış Filtresi Düzeltmesi**:
     - **Kullanıcı Talebi**:
@@ -3228,3 +3250,14 @@ ArayÃ¼zdeki "..." sorunu ve bayilerin kayÄ±t sÄ±rasÄ±nda "asÄ±lÄ± ka
           - Arama SQL'i `ALL_FIELDS_PRODUCT_SEARCH_SQL` (ad, SKU, barkod, açıklama, kategori, uyumlu modeller) ve `TEXT_ONLY_PRODUCT_SEARCH_SQL` (SKU ve barkod hariç metin alanları) olarak ikiye ayrıldı.
           - `findProductIdsMatchingQuery` içinde önce tam ifade (`%normQuery%`) `ALL_FIELDS_PRODUCT_SEARCH_SQL` üzerinde arandı; çok kelimeli sorgularda ise `TEXT_ONLY_PRODUCT_SEARCH_SQL` üzerinde boşluksuz sınır eşleşmesi (`smart6` -> `smart60` hariç) ve her kelime için `AND` + sayısal/tek karakter tokenlarda PostgreSQL sınır regex'i (`~`) uygulandı.
     - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata (exit code 0) ile geçti.
+
+- **2026-12-30 - Satış Arşivi Kategori Filtresi ve Satış Adedi Gösterimi**:
+    - **Kullanıcı Talebi**: `/satis/gecmis` sayfasındaki satış arşivinde filtrelemelere kategorilerin eklenmesi ve yanlarında o kategorideki satış adedinin (örn. `Genel Yazılım (30)`) görünmesi.
+    - **Uygulanan Çözüm**:
+        1. **Sunucu Tarafı Kategori Sayımı & Filtresi ([`activity-actions.ts`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/lib/actions/activity-actions.ts))**:
+           - `getSalesHistoryReport` içindeki `topCategories` listesine her kategorideki benzersiz satış adedini tutan `saleCount` alanı eklendi.
+           - `getUnifiedHistory` içinde `categoryName` filtresi hem `SALE` hem `ALL` (Transaction) dallarında desteklendi.
+        2. **Kategori Seçici Arayüzü ([`sales-history-client.tsx`](file:///c:/Users/PC/Desktop/dukkan-app/telefon-takip-v2/telefon-takip-v2/src/components/satis/sales-history-client.tsx))**:
+           - Ödeme Tipi ve Personel filtrelerinin yanına `Tüm Kategoriler` seçicisi eklendi; her kategori `Kategori Adı (Adet)` formatında listelendi.
+           - Seçilen kategori hem listeleme sorgusuna hem Excel dışa aktarma sorgusuna bağlandı ve `Temizle` butonuyla sıfırlanması sağlandı.
+    - **Doğrulama**: `npx tsc --noEmit` çalıştırıldı ve 0 hata ile geçti.

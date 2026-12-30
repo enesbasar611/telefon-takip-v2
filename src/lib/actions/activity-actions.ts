@@ -266,7 +266,7 @@ export async function getUnifiedHistory(options: {
                 saleWhere.userId = staffId;
             }
 
-            if (categoryName && categoryName.trim()) {
+            if (categoryName && categoryName.trim() && categoryName !== "ALL") {
                 const catTrimmed = categoryName.trim();
                 saleWhere.items = {
                     some: {
@@ -471,6 +471,27 @@ export async function getUnifiedHistory(options: {
 
         if (staffId && staffId !== "ALL") {
             where.userId = staffId;
+        }
+
+        if (categoryName && categoryName.trim() && categoryName !== "ALL") {
+            const catCondition: Prisma.TransactionWhereInput = {
+                sale: {
+                    items: {
+                        some: {
+                            product: {
+                                category: {
+                                    name: { equals: categoryName.trim(), mode: "insensitive" },
+                                },
+                            },
+                        },
+                    },
+                },
+            };
+            if (where.AND && Array.isArray(where.AND)) {
+                where.AND.push(catCondition);
+            } else {
+                where.AND = [catCondition];
+            }
         }
 
         const [total, transactions, rates] = await Promise.all([
@@ -731,7 +752,7 @@ export interface SalesHistoryReport {
     }[];
     paymentBreakdown: { method: string; label: string; total: number; count: number; percentage: number }[];
     topProducts: { name: string; quantity: number; revenue: number; profit: number; margin: number }[];
-    topCategories: { name: string; revenue: number; profit: number; share: number }[];
+    topCategories: { name: string; revenue: number; profit: number; share: number; saleCount: number }[];
     topExpenses: {
         id: string;
         category: string;
@@ -923,7 +944,7 @@ export async function getSalesHistoryReport(options: {
         const dailyMap = new Map(currentDays.map((day) => [day.key, day]));
         const paymentMap = new Map<string, { method: string; label: string; total: number; count: number }>();
         const productMap = new Map<string, { name: string; quantity: number; revenue: number; profit: number }>();
-        const categoryMap = new Map<string, { name: string; revenue: number; profit: number }>();
+        const categoryMap = new Map<string, { name: string; revenue: number; profit: number; saleIds: Set<string> }>();
         const staffMap = new Map<string, { id: string; name: string; revenue: number; profit: number; saleCount: number }>();
 
         const resolvePeriod = (date: Date): PeriodKey | null => {
@@ -1011,9 +1032,10 @@ export async function getSalesHistoryReport(options: {
                     product.profit += itemProfit;
                     productMap.set(productName, product);
 
-                    const category = categoryMap.get(categoryName) || { name: categoryName, revenue: 0, profit: 0 };
+                    const category = categoryMap.get(categoryName) || { name: categoryName, revenue: 0, profit: 0, saleIds: new Set<string>() };
                     category.revenue += itemRevenue;
                     category.profit += itemProfit;
+                    category.saleIds.add(sale.id);
                     categoryMap.set(categoryName, category);
                 }
             }
@@ -1140,7 +1162,10 @@ export async function getSalesHistoryReport(options: {
 
         const topCategories = Array.from(categoryMap.values())
             .map((cat) => ({
-                ...cat,
+                name: cat.name,
+                revenue: cat.revenue,
+                profit: cat.profit,
+                saleCount: cat.saleIds.size,
                 share: (cat.revenue / totalRevenue) * 100,
             }))
             .sort((a, b) => b.revenue - a.revenue);

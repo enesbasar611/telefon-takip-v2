@@ -93,6 +93,7 @@ export function SalesHistoryClient({
     const [typeFilter, setTypeFilter] = useState(propType || "ALL");
     const [paymentMethodFilter, setPaymentMethodFilter] = useState("ALL");
     const [staffFilter, setStaffFilter] = useState("ALL");
+    const [categoryFilter, setCategoryFilter] = useState("ALL");
     const [activeQuickFilter, setActiveQuickFilter] = useState<string>("thisMonthTTD");
     const [deleteSaleId, setDeleteSaleId] = useState<string | null>(null);
     const [dateRange, setDateRange] = useState<DateRange | undefined>({
@@ -115,7 +116,7 @@ export function SalesHistoryClient({
     const rangeEnd = (appliedRange?.to || appliedRange?.from)?.toISOString();
 
     const { data: historyData = initialData, isFetching: historyFetching } = useQuery({
-        queryKey: ["sales-history", page, appliedSearch, typeFilter, rangeStart, rangeEnd, paymentMethodFilter, staffFilter],
+        queryKey: ["sales-history", page, appliedSearch, typeFilter, rangeStart, rangeEnd, paymentMethodFilter, staffFilter, categoryFilter],
         queryFn: () => getUnifiedHistory({
             page,
             pageSize: 30,
@@ -125,6 +126,7 @@ export function SalesHistoryClient({
             endDate: rangeEnd,
             paymentMethod: paymentMethodFilter,
             staffId: staffFilter,
+            categoryName: categoryFilter !== "ALL" ? categoryFilter : undefined,
         }),
         placeholderData: keepPreviousData,
     });
@@ -244,6 +246,7 @@ export function SalesHistoryClient({
         setTypeFilter("ALL");
         setPaymentMethodFilter("ALL");
         setStaffFilter("ALL");
+        setCategoryFilter("ALL");
         setPage(1);
         setQuickRange("thisMonthTTD");
     };
@@ -409,6 +412,7 @@ export function SalesHistoryClient({
                 endDate: rangeEnd,
                 paymentMethod: paymentMethodFilter,
                 staffId: staffFilter,
+                categoryName: categoryFilter !== "ALL" ? categoryFilter : undefined,
             });
             
             if (!data.items || data.items.length === 0) {
@@ -712,6 +716,20 @@ export function SalesHistoryClient({
                                                 <SelectItem value="ALL">Tüm Personeller</SelectItem>
                                                 {staffList.map((staff) => (
                                                     <SelectItem key={staff.id} value={staff.id}>{staff.name} {staff.surname || ""}</SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+
+                                        <Select value={categoryFilter} onValueChange={(val) => { setPage(1); setCategoryFilter(val); }}>
+                                            <SelectTrigger className="w-[190px] h-11 rounded-xl border-border/60 text-xs">
+                                                <SelectValue placeholder="Kategori" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="ALL">Tüm Kategoriler</SelectItem>
+                                                {(activeReport?.topCategories || []).map((cat) => (
+                                                    <SelectItem key={cat.name} value={cat.name}>
+                                                        {cat.name} ({cat.saleCount ?? 0})
+                                                    </SelectItem>
                                                 ))}
                                             </SelectContent>
                                         </Select>
